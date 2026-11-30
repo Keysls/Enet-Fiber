@@ -118,6 +118,10 @@ export const tecnicosApi = {
   actualizar:(id, d)  => api.put(`/tecnicos/${id}`, d),
   resetPassword: (id, data)  => api.post(`/tecnicos/${id}/reset-password`, data),
   ubicaciones: (params) => api.get('/tecnicos/ubicaciones', { params }),
+  // Técnico en varias sedes: sedes donde también trabaja y cambio de sede (se lleva su material)
+  sedesExtra:        (id, sedeIds) => api.put(`/tecnicos/${id}/sedes-extra`, { sedeIds }),
+  resumenCambioSede: (id, sedeId)  => api.get(`/tecnicos/${id}/cambio-sede`, { params: { sedeId } }),
+  cambiarSede:       (id, data)    => api.post(`/tecnicos/${id}/cambio-sede`, data),
 };
 
 // Órdenes — el admin solo ve/crea las de su sede (backend lo filtra automáticamente)

@@ -41,6 +41,7 @@ model Sede {
   stockSedes         StockSede[]
   stockSedeVariantes StockSedeVariante[]
   tecnicos           Tecnico[]
+  tecnicosExtra      TecnicoSedeExtra[]
   usuarios           Usuario[]
   trabajosPE         TrabajoPlantaExterna[]
 
@@ -64,6 +65,21 @@ model SedeApoyo {
   @@id([sedeId, sedeApoyadaId])
   @@index([sedeApoyadaId])
   @@map("sedes_apoyo")
+}
+
+// Sedes donde un técnico también trabaja (además de su sede base). No es transitivo:
+// el técnico NO atiende las sedes que apoya su sede extra. Ver utils/sedeApoyo.js.
+model TecnicoSedeExtra {
+  tecnicoId String   @map("tecnico_id")
+  sedeId    String   @map("sede_id")
+  creadoPor String?  @map("creado_por")
+  createdAt DateTime @default(now()) @map("created_at")
+  tecnico   Tecnico  @relation(fields: [tecnicoId], references: [id], onDelete: Cascade)
+  sede      Sede     @relation(fields: [sedeId], references: [id], onDelete: Cascade)
+
+  @@id([tecnicoId, sedeId])
+  @@index([sedeId])
+  @@map("tecnico_sedes_extra")
 }
 
 model Usuario {
@@ -114,6 +130,7 @@ model Tecnico {
   trabajosPE    TecnicoEnTrabajoPE[]
   sede          Sede?               @relation(fields: [sedeId], references: [id])
   usuario       Usuario             @relation(fields: [usuarioId], references: [id])
+  sedesExtra    TecnicoSedeExtra[]
 
   @@unique([dni, sedeId])
   @@map("tecnicos")
@@ -565,7 +582,9 @@ model ConsumoTecnico {
   cantidad    Int
   motivo      String
   descripcion String?
+  // sedeId = sede DE LA QUE SALIÓ el material (NULL = sede base); sedeTrabajoId = sede donde se gastó
   sedeId      String?
+  sedeTrabajoId String? @map("sede_trabajo_id")
   codigoPon   String?  @map("codigo_pon") @db.VarChar(100)  // ← AGREGAR
   fecha       DateTime @default(now())
   trabajoPEId String?  @map("trabajo_pe_id")
@@ -675,6 +694,8 @@ model Recojo {
   grupoOrden     String?        @map("grupo_orden")
   codigoPon      String?        @map("codigo_pon")
   productoId     Int?           @map("producto_id")
+  // Sede a la que vuelve el equipo (NULL = sede base del técnico)
+  sedeId         String?        @map("sede_id")
   onusRecicladas OnuReciclada[]
 
   @@map("recojos")

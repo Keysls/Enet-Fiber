@@ -520,6 +520,11 @@ export default function AdminAlmacenReportes() {
                           👤 {m.tecnico_nombre}{m.tipo === 'traspaso' && m.tecnico_destino ? ` → ${m.tecnico_destino}` : ''}
                         </span>
                       )}
+                      {m.tipo === 'consumo' && m.sede_material && m.sede_trabajo && m.sede_trabajo !== m.sede_material && (
+                        <span style={{ color: '#92400e', fontWeight: 600, background: '#FEF3C7', padding: '1px 7px', borderRadius: 5 }}>
+                          Material de {m.sede_material} · gastado en {m.sede_trabajo}
+                        </span>
+                      )}
                       {m.tipo === 'consumo' && m.contrato && (
                         <span style={{ color: '#6d28d9', fontWeight: 600, background: '#EDE9FE', padding: '1px 7px', borderRadius: 5 }}>
                           📋 {m.contrato}{m.abonado ? ` · ${m.abonado}` : ''}
@@ -558,6 +563,9 @@ export default function AdminAlmacenReportes() {
                       )}
                       {(m.tipo === 'salida' || m.tipo === 'consumo' || m.tipo === 'traspaso') && m.tecnico_nombre && (
                         <div style={{ fontSize: 11, color: '#2563EB', fontWeight: 600 }}>👤 {m.tecnico_nombre}{m.tipo === 'traspaso' && m.tecnico_destino ? ` → ${m.tecnico_destino}` : ''}</div>
+                      )}
+                      {m.tipo === 'consumo' && m.sede_material && m.sede_trabajo && m.sede_trabajo !== m.sede_material && (
+                        <div style={{ fontSize: 11, color: '#92400e', fontWeight: 600 }}>Material de {m.sede_material} · gastado en {m.sede_trabajo}</div>
                       )}
                       {!esCancelado && (limpiarComentario(m.comentario) || m.motivo) && (
                         <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>{limpiarComentario(m.comentario) || m.motivo}</div>

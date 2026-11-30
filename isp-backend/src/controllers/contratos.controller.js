@@ -4,6 +4,7 @@ const { parsearExcelContratos } = require('../services/excel.service');
 const multer = require('multer');
 const path   = require('path');
 const fs     = require('fs');
+const { sedesPoolTecnico } = require('../utils/sedeApoyo');
 
 // ── Helper: calcula el estado del contrato a partir de su historial ──
 
@@ -518,6 +519,44 @@ const confirmarExcel = async (req, res, next) => {
 };
 
 
+// Contrato (por número) en la sede que corresponde al usuario. Responde 403/404 él mismo y devuelve null.
+//  - ADMIN/SECRETARIA/SUPERVISOR: su sede
+//  - TECNICO: la sede que manda en ?sedeId= (debe ser una que atiende: la suya, las que apoya o sus sedes extra);
+//    sin ella, la suya primero y luego las demás que atiende
+//  - resto: ?sedeId= o la suya
+async function contratoDelUsuario(req, res) {
+  const rol = req.usuario.rol;
+  let sedes;
+  if (['ADMIN', 'SECRETARIA', 'SUPERVISOR'].includes(rol)) {
+    sedes = [req.usuario.sedeId];
+  } else if (rol === 'TECNICO') {
+    const tecnico = await prisma.tecnico.findUnique({ where: { usuarioId: req.usuario.id }, select: { id: true } });
+    const pool = await sedesPoolTecnico({ id: tecnico?.id, sedeId: req.usuario.sedeId });
+    if (req.query.sedeId) {
+      if (!pool.includes(req.query.sedeId)) { res.status(403).json({ error: 'No atiendes esa sede' }); return null; }
+      sedes = [req.query.sedeId];
+    } else {
+      sedes = pool.length ? pool : [req.usuario.sedeId];
+    }
+  } else {
+    sedes = [req.query.sedeId || req.usuario.sedeId];
+  }
+
+  const tipoServicioQuery = req.query.tipoServicio || undefined;
+  for (const sedeId of sedes) {
+    const contrato = await prisma.contrato.findFirst({
+      where: {
+        numero: req.params.numero,
+        sedeId,
+        ...(tipoServicioQuery && { tipoServicio: tipoServicioQuery }),
+      },
+    });
+    if (contrato) return contrato;
+  }
+  res.status(404).json({ error: 'Contrato no encontrado' });
+  return null;
+}
+
 // ── PATCH /api/contratos/:numero/ubicacion ───────────────────
 // Permite al técnico (o admin) actualizar la ubicación GPS del contrato
 const actualizarUbicacion = async (req, res, next) => {
@@ -531,17 +570,8 @@ const actualizarUbicacion = async (req, res, next) => {
     if (isNaN(lat) || isNaN(lng))
       return res.status(400).json({ error: 'Coordenadas inválidas' });
 
-    const sedeId = ['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) ? req.usuario.sedeId : (req.query.sedeId || req.usuario.sedeId);
-
-    const tipoServicioQuery = req.query.tipoServicio || undefined;
-    const contrato = await prisma.contrato.findFirst({
-      where: {
-        numero: req.params.numero,
-        sedeId,
-        ...(tipoServicioQuery && { tipoServicio: tipoServicioQuery }),
-      },
-    });
-    if (!contrato) return res.status(404).json({ error: 'Contrato no encontrado' });
+    const contrato = await contratoDelUsuario(req, res);
+    if (!contrato) return;
 
     const actualizado = await prisma.contrato.update({
       where: { id: contrato.id },
@@ -571,17 +601,8 @@ const actualizarPrecinto = async (req, res, next) => {
     if (precinto === undefined)
       return res.status(400).json({ error: 'precinto es requerido' });
 
-    const sedeId = ['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) ? req.usuario.sedeId : (req.query.sedeId || req.usuario.sedeId);
-
-    const tipoServicioQuery = req.query.tipoServicio || undefined;
-    const contrato = await prisma.contrato.findFirst({
-      where: {
-        numero: req.params.numero,
-        sedeId,
-        ...(tipoServicioQuery && { tipoServicio: tipoServicioQuery }),
-      },
-    });
-    if (!contrato) return res.status(404).json({ error: 'Contrato no encontrado' });
+    const contrato = await contratoDelUsuario(req, res);
+    if (!contrato) return;
 
     const actualizado = await prisma.contrato.update({
       where: { id: contrato.id },

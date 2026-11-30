@@ -2,6 +2,8 @@ const { Prisma } = require('@prisma/client');
 const prisma = require('../utils/prisma');
 const { netoMetrosTraspaso, saldoTraspasable, tablaTraspasos } = require('../utils/traspasos');
 const { anotarMovimiento, anotarMovimientos, movimientosPorReferencia } = require('../utils/onuMovimientos');
+const { saldosPorSede, totalesPorProducto, elegirSedeConsumo } = require('../utils/inventarioSedes');
+const { tecnicoTrabajaEn, puedeVerTecnico, sedeBaseDe, sedesExtraDe, visitantesDeSede } = require('../utils/sedeApoyo');
 const { fechaDelPanel } = require('../utils/fechaPeru');
 const { notificacionRequerimiento, enviarCorreoConSede, baseTemplate } = require('../utils/mailer');
 const { decrypt } = require('./olt/encryption');
@@ -187,7 +189,8 @@ const asignarItems = async (tx, { sedeId, tecnicoId, registradoPor, items = [] }
   });
 
   if (!tecnico || !tecnico.activo) throw new Error('Tecnico no disponible');
-  if (tecnico.usuario?.sedeId !== sedeId) {
+  // Sede base o sede extra activa del técnico (una sede extra le puede dar material de su almacén)
+  if (!(await tecnicoTrabajaEn(tecnico, sedeId, tx))) {
     throw new Error('El tecnico no pertenece a la sede seleccionada');
   }
 
@@ -828,6 +831,13 @@ const listarEnviosOrigen = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Filtro de entregas de una sede: las que ELLA entregó (entrega.sedeId); las viejas sin sede, por la sede del técnico
+const filtroEntregasSede = async (sedeId) => {
+  if (!sedeId) return {};
+  const ids = (await prisma.tecnico.findMany({ where: { usuario: { sedeId } }, select: { id: true } })).map(t => t.id);
+  return { OR: [{ sedeId }, { sedeId: null, tecnicoId: { in: ids } }] };
+};
+
 const statsControlador = async (req, res, next) => {
   try {
     // GERENTE sin sede elegida: suma todas las sedes (sedeId queda undefined, sin filtro)
@@ -850,14 +860,7 @@ const statsControlador = async (req, res, next) => {
       }),
       prisma.entregaTecnico.findMany({
 
-        where: {
-          tecnicoId: {
-            in: await prisma.tecnico.findMany({
-              where: { usuario: { sedeId } },
-              select: { id: true },
-            }).then(ts => ts.map(t => t.id)),
-          },
-        },
+        where: await filtroEntregasSede(sedeId),
         include: { producto: true },
         orderBy: { fecha: 'desc' },
         take: 5,
@@ -876,6 +879,16 @@ const statsControlador = async (req, res, next) => {
     });
 
     const asignadosPorTecnico = new Map(asignaciones.map(a => [a.tecnicoId, Number(a._sum.cantidad || 0)]));
+
+    // Técnicos de otra sede que también trabajan aquí (o que aún tienen material de esta sede)
+    const visitantes = sedeId ? await visitantesDeSede(sedeId) : new Map();
+    const visitantesFilas = visitantes.size
+      ? await prisma.tecnico.findMany({
+          where: { id: { in: [...visitantes.keys()] } },
+          include: { usuario: { include: { sede: { select: { nombre: true } } } } },
+          orderBy: { usuario: { nombre: 'asc' } },
+        })
+      : [];
 
     res.json({
       tecnicos,
@@ -901,13 +914,14 @@ const statsControlador = async (req, res, next) => {
         cantidad: s.cantidad,
         tecnico_id: s.tecnicoId,
       })),
-      misTecnicos: misTecnicos.map(t => ({
+      misTecnicos: [...misTecnicos, ...visitantesFilas].map(t => ({
         id: t.id,
         nombre: `${t.usuario.nombre} ${t.usuario.apellido}`.trim(),
         email: t.usuario.email,
         estado: t.activo,
         sede_id: t.usuario.sedeId,
         itemsAsignados: asignadosPorTecnico.get(t.id) || 0,
+        ...(visitantes.has(t.id) && { visitante: true, soloMaterial: visitantes.get(t.id).soloMaterial, sede_base: t.usuario.sede?.nombre ?? null }),
       })),
     });
   } catch (err) { next(err); }
@@ -925,10 +939,10 @@ const auditoriaControlador = async (req, res, next) => {
     const [entregas, consumos, salidas, entradas, envios, traspasosAud] = await Promise.all([
       prisma.entregaTecnico.findMany({
         where: {
-          ...(sedeId && { tecnico: { usuario: { sedeId } } }),
+          ...(sedeId && { OR: [{ sedeId }, { sedeId: null, tecnico: { usuario: { sedeId } } }] }),
         },
         select: {
-          id: true, fecha: true, cantidad: true, tecnicoId: true,
+          id: true, fecha: true, cantidad: true, tecnicoId: true, sedeId: true,
           productoId: true,
           codigoPon: true, 
           producto: { select: { nombre: true } },
@@ -938,9 +952,10 @@ const auditoriaControlador = async (req, res, next) => {
         take: 100,
       }),
       prisma.consumoTecnico.findMany({
-        where: { ...(sedeId && { tecnico: { usuario: { sedeId } } }) },
+        // Material de esta sede (sedeId) o gastado en una orden/trabajo de esta sede (sedeTrabajoId); los viejos sin sede, por la sede del técnico
+        where: { ...(sedeId && { OR: [{ sedeId }, { sedeTrabajoId: sedeId }, { sedeId: null, sedeTrabajoId: null, tecnico: { usuario: { sedeId } } }] }) },
         select: {
-          id: true, fecha: true, cantidad: true, tecnicoId: true, motivo: true, descripcion: true,
+          id: true, fecha: true, cantidad: true, tecnicoId: true, sedeId: true, sedeTrabajoId: true, motivo: true, descripcion: true,
           codigoPon: true,
           producto: { select: { nombre: true, esMedible: true, metrosPorUnidad: true } },
           tecnico: { select: { usuario: { select: { nombre: true, apellido: true } } } },
@@ -1023,6 +1038,7 @@ const auditoriaControlador = async (req, res, next) => {
           ? `${e.producto.nombre} — ${e.codigoPon}`
           : e.producto.nombre,
         cantidad: e.cantidad,
+        sede_material:  e.sedeId ? sedeNombre(e.sedeId) : null,
         tecnico_id:     e.tecnicoId,
         tecnico_nombre: e.tecnico?.usuario
           ? `${e.tecnico.usuario.nombre} ${e.tecnico.usuario.apellido}`.trim()
@@ -1055,6 +1071,8 @@ const auditoriaControlador = async (req, res, next) => {
           tecnico_id:     c.tecnicoId,
           tecnico_nombre: c.tecnico?.usuario ? `${c.tecnico.usuario.nombre} ${c.tecnico.usuario.apellido}`.trim() : null,
           motivo: c.motivo,
+          sede_material: c.sedeId ? sedeNombre(c.sedeId) : null,
+          sede_trabajo:  c.sedeTrabajoId ? sedeNombre(c.sedeTrabajoId) : null,
           comentario: c.descripcion,
           nServicio,
           abonado,
@@ -1126,10 +1144,12 @@ const recomponerInventario = async (req, res, next) => {
     if (!tecnico) return res.status(404).json({ error: 'Técnico no encontrado' });
     if (req.usuario.rol === 'ADMIN' && tecnico.sedeId !== req.usuario.sedeId)
       return res.status(403).json({ error: 'Este técnico no pertenece a tu sede' });
+    // Se recompone el material de la sede base; solo el SUPERADMIN puede indicar otra (body.sedeId)
+    const sedeRec = (req.usuario.rol === 'SUPERADMIN' && req.body.sedeId) ? String(req.body.sedeId) : tecnico.sedeId;
 
     const resultado = await prisma.$transaction(async (tx) => {
       const asignacion = await tx.asignacionTecnico.findFirst({
-        where:   { tecnicoId, productoId, sedeId: tecnico.sedeId },
+        where:   { tecnicoId, productoId, sedeId: sedeRec },
         include: { producto: { select: { nombre: true, esMedible: true, metrosPorUnidad: true, unidad: true } } },
       });
       if (!asignacion) throw Object.assign(new Error('El técnico no tiene este producto asignado'), { status: 404 });
@@ -1139,9 +1159,11 @@ const recomponerInventario = async (req, res, next) => {
         throw Object.assign(new Error('Este producto se maneja por código PON (ONUs); no se puede recomponer por cantidad'), { status: 422 });
 
       const medible = asignacion.producto.esMedible && asignacion.producto.metrosPorUnidad;
-      const netoTras = medible ? ((await netoMetrosTraspaso(tx, tecnicoId, { sedeId: tecnico.sedeId }))[productoId] || 0) : 0;
+      const netoTras = medible ? ((await netoMetrosTraspaso(tx, tecnicoId, { sedeId: sedeRec }))[productoId] || 0) : 0;
       const total   = Number(asignacion.cantidad) * (medible ? asignacion.producto.metrosPorUnidad : 1) + netoTras;
-      const suma    = await tx.consumoTecnico.aggregate({ where: { tecnicoId, productoId }, _sum: { cantidad: true } });
+      // Solo lo gastado de ESA sede (consumo sin sede = sede base)
+      const filtroSedeConsumo = sedeRec === tecnico.sedeId ? { OR: [{ sedeId: sedeRec }, { sedeId: null }] } : { sedeId: sedeRec };
+      const suma    = await tx.consumoTecnico.aggregate({ where: { tecnicoId, productoId, ...filtroSedeConsumo }, _sum: { cantidad: true } });
       const gastado = Number(suma._sum.cantidad || 0);
       const disponible = total - gastado;
 
@@ -1187,22 +1209,29 @@ const recomponerInventario = async (req, res, next) => {
 const inventarioTecnico = async (req, res, next) => {
   try {
     const { tecnicoId } = req.params;
-    const sedeId = getSedeId(req);
 
-    const [asignaciones, entregas, onus, consumos, recojos] = await Promise.all([
-      // Items normales asignados
-      prisma.asignacionTecnico.findMany({
-        where: { tecnicoId, sedeId },
-        include: {
-          producto: {
-            select: { id: true, nombre: true, codigo: true, categoria: true, unidad: true, esMedible: true, metrosPorUnidad: true },
-          },
-        },
-        orderBy: { fecha: 'desc' },
-      }),
+    const tecnico = await prisma.tecnico.findUnique({
+      where: { id: tecnicoId },
+      select: { id: true, sedeId: true, usuario: { select: { sedeId: true } } },
+    });
+    if (!tecnico) return res.status(404).json({ error: 'Técnico no encontrado' });
+    // ADMIN/SUPERVISOR: solo técnicos de su sede o que trabajan en ella (con material de ella)
+    if (!(await puedeVerTecnico(req.usuario, tecnico)))
+      return res.status(403).json({ error: 'No tienes acceso a este técnico' });
+
+    const baseId = sedeBaseDe(tecnico);
+    // El admin ve TODO el material del técnico (marcado por sede de origen); solo los roles
+    // sin sede propia pueden acotar a una sede con ?sede_id=
+    const sedeId = ['ADMIN', 'SECRETARIA', 'SUPERVISOR'].includes(req.usuario?.rol)
+      ? null
+      : (req.query.sede_id || req.query.sedeId || null);
+
+    const [filas, entregas, onus, consumos, recojos, sedes] = await Promise.all([
+      // Material asignado por (producto, sede de origen) con lo gastado en esa sede
+      saldosPorSede(prisma, tecnico, sedeId ? { sedeId } : {}),
       // Historial de entregas (últimas 10)
       prisma.entregaTecnico.findMany({
-        where: { tecnicoId, sedeId },
+        where: { tecnicoId, ...(sedeId && { sedeId }) },
         include: { producto: { select: { nombre: true } } },
         orderBy: { fecha: 'desc' },
         take: 10,
@@ -1214,60 +1243,48 @@ const inventarioTecnico = async (req, res, next) => {
           id:         true,
           codigoPon:  true,
           productoId: true,
+          sedeId:     true,
           producto:   { select: { nombre: true, codigo: true } },
         },
         orderBy: { createdAt: 'desc' },
       }),
-      // ── NUEVO: Consumos (material gastado) ──────────────────
+      // Consumos (material gastado)
       prisma.consumoTecnico.findMany({
         where: { tecnicoId },
         include: { producto: { select: { nombre: true, esMedible: true, metrosPorUnidad: true } } },
         orderBy: { fecha: 'desc' },
         take: 100,
       }),
-      // ── NUEVO: Recojos (equipos recuperados de clientes) ────
+      // Recojos (equipos recuperados de clientes)
       prisma.recojo.findMany({
         where: { tecnicoId },
         orderBy: { createdAt: 'desc' },
         take: 100,
       }),
+      prisma.sede.findMany({ select: { id: true, nombre: true } }),
     ]);
+    const nomSede = Object.fromEntries(sedes.map(s => [s.id, s.nombre]));
 
-    // Consumo TOTAL por producto (sin límite) — `consumos` de arriba está truncado a
-    // los 100 más recientes solo para el listado de historial; sumar desde ahí
-    // subestima el gasto real de técnicos con más de 100 consumos históricos.
-    const consumoTotalesPorProducto = await prisma.consumoTecnico.groupBy({
-      by: ['productoId'],
-      where: { tecnicoId },
-      _sum: { cantidad: true },
-    });
-    const gastadoRealPorProducto = {};
-    for (const g of consumoTotalesPorProducto) {
-      gastadoRealPorProducto[g.productoId] = Number(g._sum.cantidad || 0);
-    }
-
-    const netoTras = await netoMetrosTraspaso(prisma, tecnicoId, { sedeId });
-
-    const totalItems = asignaciones.reduce((s, a) => s + Number(a.cantidad), 0);
+    const totalItems = filas.reduce((s, f) => s + f.asignado, 0);
 
     // Traspasos entre técnicos (últimos 50) para el historial
     let traspasos = [];
     if (await tablaTraspasos()) {
-      const filas = await prisma.traspasoTecnico.findMany({
+      const trs = await prisma.traspasoTecnico.findMany({
         where: { ...(sedeId && { sedeId }), OR: [{ tecnicoOrigenId: tecnicoId }, { tecnicoDestinoId: tecnicoId }] },
         include: { detalles: true },
         orderBy: { fecha: 'desc' },
         take: 50,
       });
-      const idsTec = [...new Set(filas.flatMap(f => [f.tecnicoOrigenId, f.tecnicoDestinoId]))];
-      const idsProd = [...new Set(filas.flatMap(f => f.detalles.map(d => d.productoId)))];
+      const idsTec = [...new Set(trs.flatMap(f => [f.tecnicoOrigenId, f.tecnicoDestinoId]))];
+      const idsProd = [...new Set(trs.flatMap(f => f.detalles.map(d => d.productoId)))];
       const [tecs, prods] = await Promise.all([
         idsTec.length ? prisma.tecnico.findMany({ where: { id: { in: idsTec } }, select: { id: true, usuario: { select: { nombre: true, apellido: true } } } }) : [],
         idsProd.length ? prisma.producto.findMany({ where: { id: { in: idsProd } }, select: { id: true, nombre: true } }) : [],
       ]);
       const nomT = Object.fromEntries(tecs.map(t => [t.id, `${t.usuario?.nombre || ''} ${t.usuario?.apellido || ''}`.trim()]));
       const nomP = Object.fromEntries(prods.map(p => [p.id, p.nombre]));
-      traspasos = filas.flatMap(f => {
+      traspasos = trs.flatMap(f => {
         const salida = f.tecnicoOrigenId === tecnicoId;
         return f.detalles.map(d => ({
           tipo: salida ? 'traspaso_salida' : 'traspaso_entrada',
@@ -1296,17 +1313,21 @@ const inventarioTecnico = async (req, res, next) => {
           }
         }
         const esMedible = c.producto.esMedible && c.producto.metrosPorUnidad;
-       const cantBase  = Number(c.cantidad);
-       return {
-         nombre:      c.producto.nombre,
-         cantidad:    cantBase, // ya viene en metros
+        const cantBase  = Number(c.cantidad);
+        const sedeMaterial = c.sedeId || baseId;
+        return {
+          nombre:      c.producto.nombre,
+          cantidad:    cantBase, // ya viene en metros
           unidad:      esMedible ? 'm' : null,
           fecha:       c.fecha,
           descripcion: c.descripcion,
           nServicio,
           abonado,
           contrato,
-          codigoPon:   c.codigoPon || null,  // ← agregar esto también
+          codigoPon:   c.codigoPon || null,
+          sedeId:      sedeMaterial,
+          sedeNombre:  nomSede[sedeMaterial] || null,                    // sede de la que salió el material
+          sedeTrabajo: c.sedeTrabajoId ? (nomSede[c.sedeTrabajoId] || null) : null, // sede donde se gastó
         };
       })
     );
@@ -1339,6 +1360,8 @@ const inventarioTecnico = async (req, res, next) => {
           nServicio,
           abonado,
           fecha:          r.createdAt,
+          sedeId:         r.sedeId || baseId,
+          sedeNombre:     nomSede[r.sedeId || baseId] || null,
         };
       })
     );
@@ -1346,12 +1369,12 @@ const inventarioTecnico = async (req, res, next) => {
     // Historial unificado (asignaciones + consumos + recojos) ordenado por fecha
     const historial = [
       ...entregas.map(e => ({
-        tipo: 'salida', item: e.producto.nombre, cantidad: e.cantidad, fecha: e.fecha,
+        tipo: 'salida', item: e.producto.nombre, cantidad: e.cantidad, fecha: e.fecha, sedeId: e.sedeId || null,
       })),
       ...consumosEnriquecidos.map(c => ({
         tipo: 'consumo', item: c.nombre, cantidad: c.cantidad, fecha: c.fecha,
         nServicio: c.nServicio, abonado: c.abonado, contrato: c.contrato,
-        codigoPon: c.codigoPon,  // ← ESTA LÍNEA
+        codigoPon: c.codigoPon,
       })),
       ...recojosEnriquecidos.map(r => ({
         tipo: 'envio_salida', item: r.nombreProducto || r.tipoEquipo, cantidad: 1, fecha: r.fecha,
@@ -1363,39 +1386,41 @@ const inventarioTecnico = async (req, res, next) => {
     res.json({
       tecnicoId,
       totalItems,
-      asignaciones: asignaciones.map(a => {
-        const esMedible = a.producto.esMedible && a.producto.metrosPorUnidad;
-        const cantBase  = Number(a.cantidad);
-        return {
-          productoId: a.productoId,
-          nombre:     a.producto.nombre,
-          codigo:     a.producto.codigo,
-          categoria:  a.producto.categoria,
-          unidad:     esMedible ? 'm' : a.producto.unidad,
-          // FIX: convertir a metros igual que se hace con los consumos —
-          // antes se devolvía la cantidad cruda (rollos), mezclando unidades
-          // con los consumos (ya en metros) y dando resultados absurdos
-          // como "0 de 1 metros, gastado: 100".
-          cantidad:   esMedible ? cantBase * a.producto.metrosPorUnidad + (netoTras[a.productoId] || 0) : cantBase,
-          gastadoTotal: gastadoRealPorProducto[a.productoId] || 0, // ya viene en metros si es medible
-          fecha:      a.fecha,
-        };
-      }),
+      sedeBaseId: baseId,
+      sedeBaseNombre: nomSede[baseId] || null,
+      asignaciones: filas.map(f => ({
+        productoId: f.productoId,
+        nombre:     f.producto.nombre,
+        codigo:     f.producto.codigo,
+        categoria:  f.producto.categoria,
+        unidad:     f.medible ? 'm' : f.producto.unidad,
+        // Medibles en metros (igual que los consumos): rollos × metros por rollo + metros sueltos de traspasos
+        cantidad:   f.medible ? f.asignadoBase : f.asignado,
+        gastadoTotal: f.consumido, // gastado de ESTA sede (ya en metros si es medible)
+        fecha:      f.fecha,
+        sedeId:     f.sedeId,
+        sedeNombre: f.sedeNombre || nomSede[f.sedeId] || null,
+        esBase:     f.esBase,
+      })),
       onus: onus.map(o => ({
         id:         o.id,
         codigoPon:  o.codigoPon,
         productoId: o.productoId,
         producto:   o.producto.nombre,
         codigo:     o.producto.codigo,
+        sedeId:     o.sedeId,
+        sedeNombre: nomSede[o.sedeId] || null,
       })),
       ultimasEntregas: entregas.map(e => ({
         producto: e.producto.nombre,
         cantidad: e.cantidad,
         fecha:    e.fecha,
+        sedeId:     e.sedeId || null,
+        sedeNombre: e.sedeId ? (nomSede[e.sedeId] || null) : null,
       })),
-      consumos:  consumosEnriquecidos,   // ← NUEVO
-      recojos:   recojosEnriquecidos,    // ← NUEVO
-      historial,                         // ← NUEVO
+      consumos:  consumosEnriquecidos,
+      recojos:   recojosEnriquecidos,
+      historial,
       traspasos,
     });
   } catch (err) { next(err); }
@@ -1415,53 +1440,27 @@ const miInventario = async (req, res, next) => {
 
     if (!tecnico) return res.status(404).json({ error: 'Técnico no encontrado' });
 
-    const { id: tecnicoId, sedeId } = tecnico;
+    const { id: tecnicoId } = tecnico;
+    const baseId = sedeBaseDe(tecnico);
 
-    const [asignaciones, consumos, onus, entregas, recojos, consumoTotalesPorProducto] = await Promise.all([
-      // Items asignados con sus cantidades
-      prisma.asignacionTecnico.findMany({
-        where: { tecnicoId, ...(sedeId && { sedeId }) },
-        include: {
-          producto: {
-            select: {
-              id: true, nombre: true, codigo: true, categoria: true, unidad: true,
-              esMedible: true, metrosPorUnidad: true,
-            },
-          },
-        },
-        orderBy: { fecha: 'desc' },
-      }),
-      /*
+    const [filas, consumos, onus, entregas, recojos, sedes] = await Promise.all([
+      // Material por (producto, sede que lo entregó). Un técnico de una sola sede tiene una fila por producto.
+      saldosPorSede(prisma, tecnico),
       // Consumos registrados (material gastado)
       prisma.consumoTecnico.findMany({
-        where: { 
-            tecnicoId,
-            ...(sedeId && { sedeId }),
-          },
-        include: { producto: { select: { id: true, nombre: true, codigo: true } } },
-        orderBy: { fecha: 'desc' },
-        take: 100,
-      }),
-      // ONUs asignadas
-      // */
-
-            // Consumos registrados (material gastado)
-      prisma.consumoTecnico.findMany({
-        where: {
-            tecnicoId,
-            ...(sedeId && { sedeId }),
-          },
+        where: { tecnicoId },
         include: { producto: { select: { id: true, nombre: true, codigo: true, esMedible: true, metrosPorUnidad: true } } },
         orderBy: { fecha: 'desc' },
         take: 100,
       }),
       // ONUs asignadas
       prisma.onu.findMany({
-        where: { tecnicoId, ...(sedeId && { sedeId }) },
+        where: { tecnicoId },
         select: {
           id:         true,
           codigoPon:  true,
           productoId: true,
+          sedeId:     true,
           producto:   { select: { nombre: true, codigo: true } },
         },
         orderBy: { createdAt: 'desc' },
@@ -1484,69 +1483,43 @@ const miInventario = async (req, res, next) => {
           },
           orderBy: { createdAt: 'desc' },
       }),
-      // Consumo TOTAL por producto (sin límite) — usado para calcular disponible real.
-      // `consumos` de arriba está limitado a los 100 más recientes solo para historial/UI;
-      // usar esa lista truncada para sumar el gastado subestimaba el consumo de técnicos
-      // con más de 100 registros históricos, inflando el "disponible" mostrado.
-      prisma.consumoTecnico.groupBy({
-        by: ['productoId'],
-        where: { tecnicoId, ...(sedeId && { sedeId }) },
-        _sum: { cantidad: true },
-      }),
+      prisma.sede.findMany({ select: { id: true, nombre: true } }),
     ]);
+    const nomSede = Object.fromEntries(sedes.map(s => [s.id, s.nombre]));
 
-    const netoTras = await netoMetrosTraspaso(prisma, tecnicoId, { sedeId });
-
-    // Calcular consumo total por producto (usa la suma completa, no la lista truncada)
-    const consumoPorProducto = {};
-    for (const g of consumoTotalesPorProducto) {
-      consumoPorProducto[g.productoId] = Number(g._sum.cantidad || 0);
-    }
-
-    // Construir lista de items con métricas
-    // Contar ONUs asignadas al técnico por productoId
-const onusPorProducto = {};
-for (const o of onus) {
-  const pid = o.productoId;
-  if (pid) onusPorProducto[pid] = (onusPorProducto[pid] || 0) + 1;
-}
-
-// Construir lista de items con métricas
-    const items = asignaciones.map(a => {
-      const asignado  = Number(a.cantidad);
-      // Si es un producto ONU, disponible = cantidad de ONUs con tecnicoId asignado
-      // Si es producto normal, disponible = asignado - consumido
-      const esOnu = onusPorProducto[a.productoId] !== undefined || 
-        onus.some(o => o.productoId === a.productoId);
-
-          const esMedible      = a.producto.esMedible || false;
-          const metrosPorUnidad = a.producto.metrosPorUnidad || null;
-          const asignadoBase   = esMedible && metrosPorUnidad ? asignado * metrosPorUnidad + (netoTras[a.productoId] || 0) : asignado;
-      
-          const utilizado = esOnu ? 0 : (consumoPorProducto[a.productoId] || 0); // ya en metros si es medible
-      
-          const disponible = esOnu 
-        ? (onusPorProducto[a.productoId] || 0)
-
-        : Math.max(0, asignadoBase - utilizado);
-
+    // Un ítem por producto sumando las sedes (formato de siempre); el detalle por sede va en `porSede`.
+    // Si es un producto ONU, disponible = ONUs en mano; si no, asignado - consumido (nunca negativo).
+    const items = totalesPorProducto(filas).map(t => {
+      const esMedible       = t.producto.esMedible || false;
+      const metrosPorUnidad = t.producto.metrosPorUnidad || null;
+      const medible         = !!(esMedible && metrosPorUnidad);
       return {
-        productoId:       a.productoId,
-        nombre:           a.producto.nombre,
-        codigo:           a.producto.codigo || '',
-        categoria:        a.producto.categoria || '',
-        unidad:           a.producto.unidad || 'und',
-        asignado,
-        utilizado,
-        disponible,
-        sinStock:         disponible === 0,
-        fecha:            a.fecha,
+        productoId:       t.productoId,
+        nombre:           t.producto.nombre,
+        codigo:           t.producto.codigo || '',
+        categoria:        t.producto.categoria || '',
+        unidad:           t.producto.unidad || 'und',
+        asignado:         t.asignado,
+        utilizado:        t.utilizado,
+        disponible:       t.disponible,
+        sinStock:         t.disponible === 0,
+        fecha:            t.fecha,
         esMedible,
         metrosPorUnidad,
         // Valores en metros para mostrar al técnico
-        asignadoMetros:   esMedible && metrosPorUnidad ? asignadoBase : null,
-        utilizadoMetros:  esMedible && metrosPorUnidad ? utilizado : null,
-        disponibleMetros: esMedible && metrosPorUnidad ? disponible : null,
+        asignadoMetros:   medible ? t.asignadoBase : null,
+        utilizadoMetros:  medible ? t.utilizado : null,
+        disponibleMetros: medible ? t.disponible : null,
+        // Opcional (app nueva): de qué sede es cada parte
+        porSede: t.filas.map(f => ({
+          sedeId:     f.sedeId,
+          sedeNombre: f.sedeNombre || nomSede[f.sedeId] || null,
+          esBase:     f.esBase,
+          asignado:   f.asignado,
+          utilizado:  f.utilizado,
+          disponible: Math.max(0, f.saldo),
+          disponibleMetros: medible ? Math.max(0, f.saldo) : null,
+        })),
       };
     });
 
@@ -1588,6 +1561,7 @@ for (const o of onus) {
           nServicio:   ordenInfo?.nServicio || null,
           abonado:     ordenInfo?.abonado   || null,
           contrato:    ordenInfo?.contrato  || null,
+          sedeId:      c.sedeId || baseId,   // sede de la que salió el material
         };
       })
     );
@@ -1623,6 +1597,8 @@ for (const o of onus) {
         producto:   o.producto?.nombre ?? '',
         codigo:     o.producto?.codigo ?? null,
         productoId: o.productoId,
+        sedeId:     o.sedeId,
+        sedeNombre: nomSede[o.sedeId] || null,
       })),
       historialConsumos: consumosEnriquecidos,
       historialEntregas: entregas.map(e => ({
@@ -1753,11 +1729,12 @@ const registrarConsumo = async (req, res, next) => {
 
      const unidadesConsumidas = Math.floor(Number(item.cantidad));
      if (unidadesConsumidas <= 0) continue;
-      const asignacion = await prisma.asignacionTecnico.findFirst({
+      // Suma de todas las sedes que le entregaron este material
+      const asignacion = await prisma.asignacionTecnico.aggregate({
         where: { tecnicoId: tecnico.id, productoId: item.productoId },
-        select: { cantidad: true },
+        _sum: { cantidad: true },
       });
-      const asignado = Number(asignacion?.cantidad || 0);
+      const asignado = Number(asignacion._sum.cantidad || 0);
 
       const utilizadoPrevio = await prisma.consumoTecnico.aggregate({
         where: { tecnicoId: tecnico.id, productoId: item.productoId },
@@ -1785,19 +1762,33 @@ const registrarConsumo = async (req, res, next) => {
       }
     }
 
-    const registros = await Promise.all(
-      itemsNormalizados.map(i => prisma.consumoTecnico.create({
+    // Sede donde se gasta (la de la orden): para reportes. La sede DE LA QUE SALE el material
+    // la elige elegirSedeConsumo (consumo_tecnico.sedeId), sin partir el consumo en dos filas.
+    let sedeTrabajoId = null;
+    const idOrden = ordenId || descripcionFinal?.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+    if (idOrden) {
+      const ordenTrabajo = await prisma.ordenServicio.findUnique({ where: { id: String(idOrden) }, select: { sedeId: true } }).catch(() => null);
+      sedeTrabajoId = ordenTrabajo?.sedeId ?? null;
+    }
+
+    const registros = [];
+    for (const i of itemsNormalizados) {
+      const sedeOrigen = await elegirSedeConsumo(prisma, tecnico, {
+        productoId: i.productoId, cantidad: i.cantidad, codigoPon: i.codigoPon, sedeTrabajoId,
+      });
+      registros.push(await prisma.consumoTecnico.create({
         data: {
           tecnicoId:   tecnico.id,
-          sedeId:      tecnico.sedeId,
+          sedeId:      sedeOrigen,
+          sedeTrabajoId,
           productoId:  i.productoId,
           cantidad:    i.cantidad,
           motivo:      motivo || 'SERVICIO',
           descripcion: descripcionFinal,
           codigoPon:   i.codigoPon || null,
         },
-      }))
-    );
+      }));
+    }
 
 // Restar de stockTotal SOLO para productos no-ONU (las ONUs no usan stockTotal
 // de esta forma — su disponibilidad se calcula por filas de la tabla Onu).
@@ -1900,6 +1891,15 @@ const registrarRetiro = async (req, res, next) => {
     if (!Array.isArray(items) || items.length === 0)
       return res.status(400).json({ error: 'Debe indicar al menos un item' });
 
+    // ¿A qué sede vuelve lo recogido? A la de la orden si es una sede extra del técnico (quien le dio el
+    // material lo recibe de vuelta); en cualquier otro caso (sede propia o apoyada) a su sede base, como siempre.
+    let sedeRecojo = tecnico.sedeId;
+    if (ordenId) {
+      const ordenRetiro = await prisma.ordenServicio.findUnique({ where: { id: String(ordenId) }, select: { sedeId: true } }).catch(() => null);
+      if (ordenRetiro?.sedeId && ordenRetiro.sedeId !== tecnico.sedeId && (await sedesExtraDe(tecnico.id)).includes(ordenRetiro.sedeId))
+        sedeRecojo = ordenRetiro.sedeId;
+    }
+
     const registros = await prisma.$transaction(async (tx) => {
       const resultados = [];
 
@@ -1931,6 +1931,7 @@ const registrarRetiro = async (req, res, next) => {
             cliente:       item.cliente    || null,
             estado:        'en_mano',        // ← ya está en mano del técnico
             grupoOrden:    ordenId          || null,
+            sedeId:        sedeRecojo,
             registradoPor: String(usuarioId),
             comentario:    ordenId ? `Retiro orden: ${ordenId}` : 'Retiro de equipo',
           },
@@ -1943,13 +1944,13 @@ const registrarRetiro = async (req, res, next) => {
               tecnicoId_productoId_sedeId: {
                 tecnicoId:  tecnico.id,
                 productoId,
-                sedeId:     tecnico.sedeId,
+                sedeId:     sedeRecojo,
               },
             },
             create: {
               tecnicoId:  tecnico.id,
               productoId,
-              sedeId:     tecnico.sedeId,
+              sedeId:     sedeRecojo,
               cantidad:   1,
             },
             update: {
@@ -1965,10 +1966,11 @@ const registrarRetiro = async (req, res, next) => {
             });
 
             if (onuExistente) {
-              // Reasignar al técnico que la recogió y limpiar el cliente anterior
+              // Reasignar al técnico que la recogió y limpiar el cliente anterior.
+              // Si el retiro fue en una sede extra, la ONU pasa a esa sede (vuelve a quien la dio).
               await tx.onu.update({
                 where: { codigoPon: item.codigoPon },
-                data:  { tecnicoId: tecnico.id, salidaDirecta: false, cliente: null },
+                data:  { tecnicoId: tecnico.id, salidaDirecta: false, cliente: null, ...(sedeRecojo !== tecnico.sedeId && { sedeId: sedeRecojo }) },
               });
             } else {
               // ONU nueva en el sistema (nunca estuvo registrada)
@@ -1976,7 +1978,7 @@ const registrarRetiro = async (req, res, next) => {
                 data: {
                   codigoPon:  item.codigoPon,
                   productoId,
-                  sedeId:     tecnico.sedeId,
+                  sedeId:     sedeRecojo,
                   tecnicoId:  tecnico.id,
                   cliente:    null,
                 },
@@ -2198,6 +2200,12 @@ const enviarRequerimientoCorreo = async (req, res, next) => {
 
 // ── Traspaso de material entre técnicos de la misma sede ─────
 // Directo (sin aceptación). Reglas de saldo en utils/traspasos.js.
+// El material de otra sede (técnico que trabaja en dos sedes) no se traspasa: se devuelve a su sede de origen
+const msgOtraSedeTraspaso = async (tecnico, miSede, porDefecto) =>
+  (miSede && (await sedesExtraDe(tecnico.id)).includes(miSede))
+    ? 'El material de otra sede no se traspasa entre técnicos: debe devolverse a su sede de origen'
+    : porDefecto;
+
 const nombreTec = (t) => `${t.usuario?.nombre || ''} ${t.usuario?.apellido || ''}`.trim() || 'el técnico';
 
 // GET /api/stock/traspaso-tecnico/disponible/:tecnicoId
@@ -2209,7 +2217,7 @@ const disponibleTraspaso = async (req, res, next) => {
     const sedeId = tecnico.usuario?.sedeId;
     if (!sedeId) return res.status(400).json({ error: 'El técnico no tiene sede asignada' });
     if (req.usuario.rol === 'ADMIN' && sedeId !== req.usuario.sedeId)
-      return res.status(400).json({ error: 'Este técnico no es de tu sede' });
+      return res.status(400).json({ error: await msgOtraSedeTraspaso(tecnico, req.usuario.sedeId, 'Este técnico no es de tu sede') });
 
     const saldo = await saldoTraspasable(prisma, { tecnicoId, sedeId });
     res.json({ ...saldo, tecnico: { id: tecnico.id, nombre: nombreTec(tecnico), sedeId } });
@@ -2254,7 +2262,7 @@ const traspasoTecnico = async (req, res, next) => {
     if (!sedeId || sedeId !== destino.usuario?.sedeId)
       throw errorNegocio('Solo se puede pasar material entre técnicos de la misma sede');
     if (req.usuario.rol === 'ADMIN' && sedeId !== req.usuario.sedeId)
-      throw errorNegocio('Estos técnicos no son de tu sede');
+      throw errorNegocio(await msgOtraSedeTraspaso(origen, req.usuario.sedeId, 'Estos técnicos no son de tu sede'));
     for (const t of [origen, destino]) {
       if (t.sedeId && t.sedeId !== t.usuario.sedeId)
         throw errorNegocio(`La sede de ${nombreTec(t)} no está bien registrada; revísala antes de traspasar`);

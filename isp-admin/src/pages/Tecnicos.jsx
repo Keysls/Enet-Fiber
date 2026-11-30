@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
+import ReactDOM from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { UserPlus, Pencil, Lock, PowerOff, Power, Phone, Mail, MapPin, Car, CreditCard, Package, Wifi, FileDown, FileText, ChevronUp, ArrowLeftRight } from 'lucide-react';
+import { UserPlus, Pencil, Lock, PowerOff, Power, Phone, Mail, MapPin, Car, CreditCard, Package, Wifi, FileDown, FileText, ChevronUp, ArrowLeftRight, Building2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { tecnicosApi, stockApi } from '../services/api';
+import { tecnicosApi, stockApi, sedesApi } from '../services/api';
 import { Card, Btn, Modal, Input, Avatar, Spinner, Empty } from '../components/ui';
 import { useAuthStore } from '../store/auth.store';
 import * as XLSX from 'xlsx';
@@ -82,10 +83,17 @@ function SectionLabel({ children }) {
   );
 }
 
+// Sede de la que viene el material de un técnico que trabaja en más de una sede (la que no es su base, resaltada)
+function SedeChip({ nombre, esBase }) {
+  if (!nombre) return null;
+  return <Badge color={esBase ? 'gray' : 'blue'}>{nombre}</Badge>;
+}
+
 // ── Panel Inventario (desglosable, ya no es overlay) ───────────────
 function PanelInventario({ tecnico, onClose, onTraspaso }) {
   const [tab, setTab] = useState('stock');
   const [showPdf, setShowPdf] = useState(false);
+  const usuarioAuth = useAuthStore(s => s.usuario);
 
   const { data, isLoading } = useQuery({
     queryKey: ['inventario-tecnico', tecnico?.id],
@@ -110,7 +118,7 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
       // Para ONUs: si hay unidades con código serial vinculado a este técnico, usar ese conteo.
       // Si la asignación se hizo por cantidad genérica (sin código), no habrá filas en `onus`
       // vinculadas — en ese caso, calcular igual que un producto normal (asignado − consumido).
-      const onusDesteProducto = (data?.onus || []).filter(o => o.productoId === a.productoId);
+      const onusDesteProducto = (data?.onus || []).filter(o => o.productoId === a.productoId && (!a.sedeId || !o.sedeId || o.sedeId === a.sedeId));
       if (onusDesteProducto.length > 0) {
         disponible = onusDesteProducto.length;
         gastado    = Math.max(0, Number(a.cantidad) - disponible);
@@ -128,6 +136,20 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
     const pct = a.cantidad > 0 ? Math.round((disponible / a.cantidad) * 100) : 0;
     return { ...a, gastado, disponible, pct, codigosPon };
   }).filter(a => a.disponible > 0);
+
+  // ¿Tiene material de más de una sede? Entonces cada fila lleva la sede que lo entregó
+  const sedesConMaterial = new Set([...(data?.asignaciones || []).map(a => a.sedeId), ...(data?.onus || []).map(o => o.sedeId)].filter(Boolean));
+  const multiSede = sedesConMaterial.size > 1;
+  const totalesSede = Object.values(stockActual.reduce((acc, a) => {
+    const k = a.sedeId || '—';
+    acc[k] = acc[k] || { nombre: a.sedeNombre, esBase: a.esBase, n: 0 };
+    acc[k].n += a.disponible;
+    return acc;
+  }, {}));
+  // Acta de entrega: la sede que la imprime solo firma lo que ELLA entregó
+  const miSedeId  = ['ADMIN', 'SECRETARIA', 'SUPERVISOR'].includes(usuarioAuth?.rol) ? (usuarioAuth?.sede?.id || usuarioAuth?.sedeId) : null;
+  const sedeActa  = miSedeId ? (usuarioAuth?.sede || tecnico.usuario?.sede) : tecnico.usuario?.sede;
+  const entregasActa = (data?.historial || []).filter(h => h.tipo === 'salida' && (!miSedeId || !h.sedeId || h.sedeId === miSedeId));
 
   const tabs = [
     { id: 'stock',     label: 'Stock actual', count: stockActual.length },
@@ -147,6 +169,7 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
         'Código':      a.codigo || '—',
         'Categoría':   a.categoria || '—',
         'Unidad':      a.unidad || 'und',
+        ...(multiSede && { 'Sede': a.sedeNombre || '—' }),
         'Asignado':    a.cantidad,
         'Gastado':     a.gastado,
         'Disponible':  a.disponible,
@@ -213,6 +236,22 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
         <div style={{ flex: 1 }}>
           <div style={{ fontWeight: 700, fontSize: 14 }}>{nombre}</div>
           <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>{tecnico.zonaAsignada || 'Sin zona'}</div>
+          {multiSede && (
+            <div style={{ marginTop: 5, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: 10, color: 'var(--txt-3)' }}>Material de:</span>
+              {totalesSede.map((t, i) => (
+                <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <SedeChip nombre={t.nombre} esBase={t.esBase} />
+                  <span style={{ fontSize: 11, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--txt)' }}>{t.n}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {multiSede && !tecnico.visitante && (
+            <div style={{ marginTop: 4, fontSize: 10, color: 'var(--txt-3)' }}>
+              Solo el material de su sede base se pasa a otro técnico; el de otra sede se devuelve a esa sede.
+            </div>
+          )}
         </div>
         {data && (
           <div style={{ display: 'flex', gap: 14, textAlign: 'center', alignItems: 'center' }}>
@@ -308,6 +347,7 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
                           {a.codigo && <span style={{ fontFamily: 'var(--font-mono)' }}>{a.codigo}</span>}
                           {a.categoria && <span style={{ marginLeft: a.codigo ? 6 : 0 }}>· {a.categoria}</span>}
                         </div>
+                        {multiSede && <div style={{ marginTop: 3 }}><SedeChip nombre={a.sedeNombre} esBase={a.esBase} /></div>}
                         {a.codigosPon?.length > 0 && (
                           <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: '#7c3aed', fontWeight: 600, marginTop: 2 }}>
                             ◈ {a.codigosPon.join(', ')}
@@ -364,6 +404,7 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
                       {a.codigo && <span style={{ fontFamily: 'var(--font-mono)' }}>{a.codigo}</span>}
                       {a.categoria && <span style={{ marginLeft: a.codigo ? 6 : 0 }}>· {a.categoria}</span>}
                     </div>
+                    {multiSede && <div style={{ marginTop: 3 }}><SedeChip nombre={a.sedeNombre} esBase={a.esBase} /></div>}
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
                     <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--txt)', fontFamily: 'var(--font-mono)' }}>{a.cantidad}</div>
@@ -385,6 +426,11 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{c.nombre}</div>
+                      {c.sedeNombre && (multiSede || (c.sedeTrabajo && c.sedeTrabajo !== c.sedeNombre)) && (
+                        <div style={{ fontSize: 11, color: 'var(--txt-3)', marginTop: 1 }}>
+                          Material de {c.sedeNombre}{c.sedeTrabajo && c.sedeTrabajo !== c.sedeNombre ? ` · gastado en ${c.sedeTrabajo}` : ''}
+                        </div>
+                      )}
                       {(c.contrato || c.abonado) && (
                         <div style={{ fontSize: 11, color: '#7c3aed', fontWeight: 600, marginTop: 2 }}>
                           📋 {c.contrato && `Contrato ${c.contrato}`}{c.abonado && ` · ${c.abonado}`}
@@ -500,8 +546,8 @@ function PanelInventario({ tecnico, onClose, onTraspaso }) {
       open={showPdf}
       onClose={() => setShowPdf(false)}
       nombre={nombre}
-      sede={tecnico.usuario?.sede}
-      entregas={(data?.historial || []).filter(h => h.tipo === 'salida')}
+      sede={sedeActa}
+      entregas={entregasActa}
     />
     </>
   );
@@ -801,16 +847,115 @@ function ModalCrear({ open, onClose }) {
 }
 
 // ── Modal Traspaso: pasar material de un técnico a otro (misma sede) ──
+const TR_CSS = `
+.trp-ov{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);padding:20px}
+.trp-box{width:100%;max-width:720px;max-height:90vh;display:flex;flex-direction:column;background:var(--bg-card);border:1px solid var(--border);border-radius:16px;overflow:hidden;box-shadow:0 32px 80px rgba(0,0,0,.4);animation:fadeIn .2s ease both}
+.trp-box *{box-sizing:border-box}
+.trp-box button:focus-visible,.trp-box input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.trp-box input[type=number]{-moz-appearance:textfield;appearance:textfield}
+.trp-box input[type=number]::-webkit-outer-spin-button,.trp-box input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.trp-box button{font-family:inherit}
+.trp-fila{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-card)}
+.trp-btn{min-height:40px;min-width:40px;display:inline-flex;align-items:center;justify-content:center}
+@media (max-width:640px){
+  .trp-ov{padding:0;align-items:stretch}
+  .trp-box{max-width:none;height:100dvh;max-height:100dvh;border-radius:0;border:0}
+  .trp-fila{flex-direction:column;align-items:stretch}
+}
+`;
+
+const trLista = (partes) => partes.length <= 1 ? (partes[0] || '') : `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`;
+
+function TrBloque({ titulo, contador, children, extra }) {
+  return (
+    <section style={{ marginBottom: 20 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+        <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 12, fontWeight: 700, color: 'var(--txt-2)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+          {titulo} <span style={{ marginLeft: 6, padding: '1px 8px', borderRadius: 99, background: 'var(--bg-3)', color: 'var(--txt-3)', fontSize: 11, letterSpacing: 0 }}>{contador}</span>
+        </h3>
+        {extra}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function TrMaterial({ f, onCambio }) {
+  const medible = f.tipo === 'METROS';
+  const sinSaldo = f.disponible <= 0;
+  const paso = medible ? 10 : 1;
+  const sufijo = medible ? 'm' : f.unidad;
+  const motivos = [
+    f.deuda > 0 && `Tiene deuda de ${f.deuda} ${f.unidad}`,
+    f.retirados > 0 && `${f.retirados} retirados de clientes`,
+    f.enDevolucion > 0 && `${f.enDevolucion} ${f.unidad} en devolución`,
+  ].filter(Boolean);
+  const motivo = sinSaldo
+    ? (motivos.length ? `No se puede pasar: ${motivos.join(' · ')}` : 'No se puede pasar: sin saldo disponible')
+    : (motivos.length ? motivos.join(' · ') : null);
+  const n = Number(f.txt) || 0;
+  const mover = (d) => {
+    const nuevo = Math.min(f.disponible, Math.max(0, n + d));
+    onCambio(nuevo === 0 ? '' : String(nuevo));
+  };
+  const btnPaso = { border: '1px solid var(--border-2)', background: 'var(--bg-3)', color: 'var(--txt)', fontSize: 18, fontWeight: 700, cursor: sinSaldo ? 'not-allowed' : 'pointer', opacity: sinSaldo ? 0.5 : 1 };
+  return (
+    <div className="trp-fila" style={{ opacity: sinSaldo ? 0.65 : 1, borderColor: f.error ? 'var(--red)' : 'var(--border)', background: sinSaldo ? 'var(--bg-3)' : 'var(--bg-card)' }}>
+      <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)', wordBreak: 'break-word' }}>{f.nombre}</div>
+        <div style={{ fontSize: 12, color: 'var(--txt-3)', marginTop: 2 }}>
+          Disponible: <b style={{ color: sinSaldo ? 'var(--red)' : 'var(--txt-2)', fontFamily: 'var(--font-mono)' }}>{f.disponible} {sufijo}</b>
+          {medible && f.metrosPorUnidad ? ` · rollo de ${f.metrosPorUnidad} m` : ''}
+        </div>
+        {motivo && <div style={{ fontSize: 11.5, color: sinSaldo ? 'var(--red)' : 'var(--yellow)', marginTop: 2 }}>{motivo}</div>}
+        {f.error && <div role="alert" style={{ fontSize: 11.5, color: 'var(--red)', marginTop: 2, fontWeight: 600 }}>{f.error}</div>}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          <button type="button" className="trp-btn" aria-label={`Quitar ${paso} a ${f.nombre}`} data-tr-menos={f.productoId} disabled={sinSaldo} onClick={() => mover(-paso)} style={{ ...btnPaso, borderRadius: '8px 0 0 8px' }}>−</button>
+          <input
+            data-tr-material={f.productoId}
+            aria-label={`Cantidad de ${f.nombre}`}
+            aria-invalid={!!f.error}
+            type="number" inputMode="numeric" min={1} step={1} max={f.disponible}
+            disabled={sinSaldo}
+            value={f.txt}
+            onChange={e => onCambio(e.target.value)}
+            placeholder={sinSaldo ? '—' : '0'}
+            style={{ width: 84, minHeight: 40, textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 14, background: 'var(--bg-3)', color: 'var(--txt)', border: `1px solid ${f.error ? 'var(--red)' : 'var(--border-2)'}`, borderRadius: 0, outline: 'none' }}
+          />
+          <button type="button" className="trp-btn" aria-label={`Sumar ${paso} a ${f.nombre}`} data-tr-mas={f.productoId} disabled={sinSaldo} onClick={() => mover(paso)} style={{ ...btnPaso, borderRadius: '0 8px 8px 0' }}>+</button>
+        </div>
+        <span style={{ fontSize: 12, color: 'var(--txt-3)', minWidth: 22 }}>{sufijo}</span>
+        <button type="button" className="trp-btn" data-tr-todo={f.productoId} disabled={sinSaldo} onClick={() => onCambio(String(f.disponible))}
+          style={{ padding: '0 12px', borderRadius: 8, border: '1px solid var(--accent)', background: 'var(--accent-glow)', color: 'var(--accent)', fontWeight: 700, fontSize: 12, cursor: sinSaldo ? 'not-allowed' : 'pointer', opacity: sinSaldo ? 0.5 : 1 }}>
+          Todo
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ModalTraspaso({ open, onClose, origen, tecnicos }) {
   const qc = useQueryClient();
   const [destinoId,  setDestinoId]  = useState('');
+  const [buscaTec,   setBuscaTec]   = useState('');
   const [onusSel,    setOnusSel]    = useState([]);      // ids de ONUs marcadas
   const [valores,    setValores]    = useState({});      // { [productoId]: texto }
   const [buscar,     setBuscar]     = useState('');
+  const [avisoOnu,   setAvisoOnu]   = useState(null);    // { ok, texto }
   const [comentario, setComentario] = useState('');
+  const [paso,       setPaso]       = useState('editar'); // 'editar' | 'confirmar'
+  const [errDestino, setErrDestino] = useState('');
+  const [errVacio,   setErrVacio]   = useState('');
+  const destinoRef = React.useRef(null);
+  const cuerpoRef  = React.useRef(null);
 
   React.useEffect(() => {
-    if (open) { setDestinoId(''); setOnusSel([]); setValores({}); setBuscar(''); setComentario(''); }
+    if (open) {
+      setDestinoId(''); setBuscaTec(''); setOnusSel([]); setValores({}); setBuscar(''); setAvisoOnu(null);
+      setComentario(''); setPaso('editar'); setErrDestino(''); setErrVacio('');
+    }
   }, [open, origen?.id]);
 
   const { data, isLoading, error: errorCarga } = useQuery({
@@ -833,24 +978,29 @@ function ModalTraspaso({ open, onClose, origen, tecnicos }) {
 
   // Validación de cada material con cantidad escrita
   const filas = items.map(it => {
-    const txt = (valores[it.productoId] ?? '').trim();
+    const txt = String(valores[it.productoId] ?? '').trim();
     const n = Number(txt);
     let error = null;
     if (txt !== '') {
       if (!Number.isInteger(n) || n <= 0) error = 'Escribe un número entero mayor a 0';
-      else if (n > it.disponible) error = `Máximo ${it.disponible} ${it.unidad}`;
+      else if (n > it.disponible) error = `Te pasaste: máximo ${it.disponible} ${it.tipo === 'METROS' ? 'm' : it.unidad}`;
     }
     return { ...it, txt, n, error, elegido: txt !== '' && !error };
   });
+  const filasMetros = filas.filter(f => f.tipo === 'METROS');
+  const filasOtros  = filas.filter(f => f.tipo !== 'METROS');
   const elegidos = filas.filter(f => f.elegido);
   const hayError = filas.some(f => f.error);
   const onusElegidas = onus.filter(o => onusSel.includes(o.id));
   const hayAlgo = elegidos.length > 0 || onusElegidas.length > 0;
 
-  const resumen = [
-    ...(onusElegidas.length ? [`${onusElegidas.length} ONU${onusElegidas.length > 1 ? 's' : ''} (${onusElegidas.map(o => o.codigoPon).join(', ')})`] : []),
-    ...elegidos.map(f => `${f.n} ${f.tipo === 'METROS' ? 'm' : f.unidad} de ${f.nombre}`),
-  ];
+  const totM = elegidos.filter(f => f.tipo === 'METROS').reduce((a, f) => a + f.n, 0);
+  const totU = elegidos.filter(f => f.tipo !== 'METROS').reduce((a, f) => a + f.n, 0);
+  const resumenCorto = trLista([
+    ...(onusElegidas.length ? [`${onusElegidas.length} ONU${onusElegidas.length > 1 ? 's' : ''}`] : []),
+    ...(totM ? [`${totM} m`] : []),
+    ...(totU ? [`${totU} und`] : []),
+  ]);
 
   const mut = useMutation({
     mutationFn: () => stockApi.traspasoTecnico({
@@ -863,155 +1013,286 @@ function ModalTraspaso({ open, onClose, origen, tecnicos }) {
       comentario: comentario.trim() || undefined,
     }),
     onSuccess: (res) => {
-      toast.success(`Traspaso N° ${res.data.traspasoId} hecho`);
+      toast.success(`Traspaso N° ${res.data.traspasoId} hecho a ${nombreDe(destino)}: ${resumenCorto}`);
       qc.invalidateQueries({ queryKey: ['inventario-tecnico'] });
       qc.invalidateQueries({ queryKey: ['traspaso-disponible'] });
       qc.invalidateQueries({ queryKey: ['tecnicos'] });
       qc.invalidateQueries({ queryKey: ['admin-stock-auditoria'] });
       onClose();
     },
-    onError: e => toast.error(e.response?.data?.error || 'No se pudo hacer el traspaso'),
+    onError: e => {
+      toast.error(e.response?.data?.error || 'No se pudo hacer el traspaso');
+      setPaso('editar');
+    },
   });
 
-  if (!origen) return null;
+  const cerrar = React.useCallback(() => { if (!mut.isPending) onClose(); }, [mut.isPending, onClose]);
 
-  const selectStyle = {
-    width: '100%', padding: '9px 10px', background: 'var(--bg-3)', border: '1px solid var(--border-2)',
-    borderRadius: 8, color: 'var(--txt)', fontSize: 13, outline: 'none', fontFamily: 'inherit',
-  };
-  const labelStyle = { display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', marginBottom: 5, letterSpacing: '0.04em' };
-  const seccion = { fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', letterSpacing: '0.04em', margin: '4px 0 8px', textTransform: 'uppercase' };
+  // Esc: en la confirmación vuelve atrás; si no, cierra
+  React.useEffect(() => {
+    if (!open) return;
+    const h = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (paso === 'confirmar') { if (!mut.isPending) setPaso('editar'); } else cerrar();
+    };
+    document.addEventListener('keydown', h);
+    return () => document.removeEventListener('keydown', h);
+  }, [open, paso, cerrar, mut.isPending]);
+
+  // Foco inicial en el destino
+  React.useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => destinoRef.current?.focus(), 60);
+    return () => clearTimeout(t);
+  }, [open, origen?.id]);
+
+  // Bloquea el scroll de la página mientras está abierto
+  React.useEffect(() => {
+    if (!open) return;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = ''; };
+  }, [open]);
+
+  if (!open || !origen) return null;
+
+  const muchos = destinos.length > 6;
+  const qt = buscaTec.trim().toLowerCase();
+  const destinosVisibles = qt ? destinos.filter(t => nombreDe(t).toLowerCase().includes(qt)) : destinos;
 
   const q = buscar.trim().toUpperCase();
   const onusVisibles = q ? onus.filter(o => (o.codigoPon || '').toUpperCase().includes(q)) : onus;
   const alternar = (id) => setOnusSel(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
+  const todasVisiblesMarcadas = onusVisibles.length > 0 && onusVisibles.every(o => onusSel.includes(o.id));
+  const marcarTodas = () => {
+    const ids = onusVisibles.map(o => o.id);
+    setOnusSel(s => todasVisiblesMarcadas ? s.filter(x => !ids.includes(x)) : [...new Set([...s, ...ids])]);
+  };
   const alEscanear = (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
+    if (!q) return;
     const exacta = onus.find(o => (o.codigoPon || '').toUpperCase() === q);
-    if (exacta) { setOnusSel(s => s.includes(exacta.id) ? s : [...s, exacta.id]); setBuscar(''); }
-    else if (q) toast.error('Ese código no está entre las ONUs de este técnico');
+    const bloqueada = onusBloqueadas.find(o => (o.codigoPon || '').toUpperCase() === q);
+    if (exacta) {
+      const ya = onusSel.includes(exacta.id);
+      setOnusSel(s => s.includes(exacta.id) ? s : [...s, exacta.id]);
+      setAvisoOnu({ ok: true, texto: ya ? `${exacta.codigoPon} ya estaba marcada` : `${exacta.codigoPon} marcada` });
+      setBuscar('');
+    } else if (bloqueada) {
+      setAvisoOnu({ ok: false, texto: `${bloqueada.codigoPon} no se puede pasar: ${bloqueada.motivo}` });
+    } else {
+      setAvisoOnu({ ok: false, texto: 'Ese código no está entre las ONUs de este técnico' });
+    }
   };
 
   const porProductoOnu = {};
   for (const o of onusVisibles) (porProductoOnu[o.producto] ||= []).push(o);
 
-  return (
-    <Modal open={open} onClose={onClose} title="Pasar material a otro técnico" width={560}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ fontSize: 13, color: 'var(--txt-2)' }}>De: <b style={{ color: 'var(--txt)' }}>{nombreDe(origen)}</b></div>
+  const intentar = () => {
+    let ok = true;
+    if (!destinoId) { setErrDestino('Elige el técnico que recibe el material'); destinoRef.current?.focus(); ok = false; }
+    if (!hayAlgo && !hayError) { setErrVacio('Marca al menos una ONU o escribe una cantidad'); ok = false; }
+    if (hayError) {
+      ok = false;
+      setTimeout(() => cuerpoRef.current?.querySelector('[aria-invalid="true"]')?.focus(), 0);
+    }
+    if (ok) { setErrDestino(''); setErrVacio(''); setPaso('confirmar'); }
+  };
 
-        <div>
-          <label style={labelStyle}>PASAR A</label>
-          {destinos.length === 0 ? (
-            <div style={{ fontSize: 12, color: 'var(--txt-3)' }}>No hay otro técnico activo en esta sede</div>
-          ) : (
-            <select data-tr-destino value={destinoId} onChange={e => setDestinoId(e.target.value)} style={selectStyle}>
-              <option value="">Elige el técnico que recibe…</option>
-              {destinos.map(t => <option key={t.id} value={t.id}>{nombreDe(t)}</option>)}
-            </select>
-          )}
+  const sinMaterial = !isLoading && !errorCarga && items.length === 0 && onus.length === 0 && onusBloqueadas.length === 0;
+  const sinCarga = isLoading || !!errorCarga || sinMaterial;
+  const msgVacio = hayAlgo ? '' : errVacio;
+  const textoConfirmar = hayAlgo ? `Pasar ${resumenCorto}` : 'Pasar material';
+
+  const campo = { width: '100%', minHeight: 40, padding: '8px 12px', background: 'var(--bg-3)', border: '1px solid var(--border-2)', borderRadius: 8, color: 'var(--txt)', fontSize: 14, outline: 'none', fontFamily: 'inherit' };
+  const btnBase = { minHeight: 40, padding: '0 18px', borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer', border: '1px solid transparent' };
+
+  return ReactDOM.createPortal(
+    <div className="trp-ov" onMouseDown={e => { if (e.target === e.currentTarget && paso === 'editar') cerrar(); }}>
+      <style>{TR_CSS}</style>
+      <div className="trp-box" role="dialog" aria-modal="true" aria-labelledby="trp-titulo">
+        {/* Encabezado */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <Avatar nombre={origen.usuario?.nombre} apellido={origen.usuario?.apellido} size={36} />
+            <ArrowLeftRight size={16} color="var(--txt-3)" aria-hidden="true" />
+            {destino
+              ? <Avatar nombre={destino.usuario?.nombre} apellido={destino.usuario?.apellido} size={36} />
+              : <div aria-hidden="true" style={{ width: 36, height: 36, borderRadius: '50%', border: '1.5px dashed var(--border-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--txt-3)', fontWeight: 700 }}>?</div>}
+          </div>
+          <h2 id="trp-titulo" style={{ flex: 1, margin: 0, minWidth: 0, fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 700, color: 'var(--txt)', lineHeight: 1.3 }}>
+            Pasar material de <span style={{ color: 'var(--accent)' }}>{nombreDe(origen)}</span> a{' '}
+            <span style={{ color: destino ? 'var(--accent)' : 'var(--txt-3)' }}>{destino ? nombreDe(destino) : '…'}</span>
+          </h2>
+          <button type="button" aria-label="Cerrar" onClick={cerrar} className="trp-btn"
+            style={{ borderRadius: 8, background: 'transparent', border: 'none', color: 'var(--txt-3)', fontSize: 24, lineHeight: 1, cursor: 'pointer' }}>×</button>
         </div>
 
-        {isLoading ? (
-          <div style={{ padding: 8 }}><Spinner size={18} /></div>
-        ) : errorCarga ? (
-          <div style={{ fontSize: 12, color: 'var(--red)' }}>{errorCarga.response?.data?.error || 'No se pudo cargar el material del técnico'}</div>
+        {paso === 'editar' ? (
+          <>
+            {/* Destino */}
+            <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)', background: 'var(--bg)', flexShrink: 0 }}>
+              <div id="trp-lbl-destino" style={{ fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', letterSpacing: '0.04em', marginBottom: 8 }}>¿QUIÉN RECIBE?</div>
+              {destinos.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--txt-3)' }}>No hay otro técnico activo en esta sede para recibir material.</div>
+              ) : (
+                <>
+                  {muchos && (
+                    <input ref={destinoRef} data-tr-buscar-tec aria-label="Buscar técnico" value={buscaTec} onChange={e => setBuscaTec(e.target.value)} placeholder="Buscar técnico por nombre…" style={{ ...campo, marginBottom: 8 }} />
+                  )}
+                  <div role="radiogroup" aria-labelledby="trp-lbl-destino" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 8, maxHeight: muchos ? 150 : 'none', overflowY: muchos ? 'auto' : 'visible' }}>
+                    {destinosVisibles.map((t, i) => {
+                      const sel = t.id === destinoId;
+                      return (
+                        <button key={t.id} type="button" role="radio" aria-checked={sel} data-tr-destino={t.id}
+                          ref={!muchos && i === 0 ? destinoRef : undefined}
+                          onClick={() => { setDestinoId(t.id); setErrDestino(''); }}
+                          style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '6px 10px', textAlign: 'left', borderRadius: 10, cursor: 'pointer',
+                            border: `1.5px solid ${sel ? 'var(--accent)' : errDestino ? 'var(--red)' : 'var(--border-2)'}`, background: sel ? 'var(--accent-glow)' : 'var(--bg-card)', color: 'var(--txt)' }}>
+                          <Avatar nombre={t.usuario?.nombre} apellido={t.usuario?.apellido} size={28} />
+                          <span style={{ fontSize: 13, fontWeight: sel ? 700 : 500, minWidth: 0, wordBreak: 'break-word' }}>{nombreDe(t)}</span>
+                        </button>
+                      );
+                    })}
+                    {destinosVisibles.length === 0 && <div style={{ fontSize: 12, color: 'var(--txt-3)' }}>Ningún técnico coincide</div>}
+                  </div>
+                  {errDestino && <div role="alert" style={{ fontSize: 12, color: 'var(--red)', fontWeight: 600, marginTop: 6 }}>{errDestino}</div>}
+                </>
+              )}
+            </div>
+
+            {/* Material (lo único que hace scroll) */}
+            <div ref={cuerpoRef} style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 4px', minHeight: 120 }}>
+              {isLoading ? (
+                <div style={{ padding: 24, display: 'flex', justifyContent: 'center' }}><Spinner size={22} /></div>
+              ) : errorCarga ? (
+                <div role="alert" style={{ fontSize: 13, color: 'var(--red)' }}>{errorCarga.response?.data?.error || 'No se pudo cargar el material del técnico'}</div>
+              ) : sinMaterial ? (
+                <div data-tr-vacio style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--txt-3)' }}>
+                  <Package size={34} aria-hidden="true" style={{ opacity: 0.5 }} />
+                  <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--txt-2)', marginTop: 8 }}>{nombreDe(origen)} no tiene material para pasar</div>
+                  <div style={{ fontSize: 12, marginTop: 4 }}>Cuando tenga ONUs, rollos u otros materiales asignados, aparecerán aquí.</div>
+                </div>
+              ) : (
+                <>
+                  {(onus.length > 0 || onusBloqueadas.length > 0) && (
+                    <TrBloque titulo="ONUs (por código)" contador={`${onusElegidas.length} de ${onus.length}`}
+                      extra={onus.length > 0 && (
+                        <button type="button" data-tr-todas className="trp-btn" onClick={marcarTodas}
+                          style={{ padding: '0 12px', minHeight: 40, borderRadius: 8, border: '1px solid var(--border-2)', background: 'transparent', color: 'var(--accent)', fontWeight: 600, fontSize: 12, cursor: 'pointer' }}>
+                          {todasVisiblesMarcadas ? 'Quitar todas' : q ? 'Marcar las encontradas' : 'Seleccionar todas'}
+                        </button>)}>
+                      <input data-tr-buscar aria-label="Buscar o escanear código de ONU" value={buscar} onChange={e => { setBuscar(e.target.value); setAvisoOnu(null); }} onKeyDown={alEscanear}
+                        placeholder="Buscar o escanear código y Enter" autoComplete="off" style={{ ...campo, fontFamily: 'var(--font-mono)' }} />
+                      {avisoOnu && <div role="status" data-tr-aviso style={{ fontSize: 12, marginTop: 5, fontWeight: 600, color: avisoOnu.ok ? 'var(--green)' : 'var(--red)' }}>{avisoOnu.texto}</div>}
+                      <div style={{ maxHeight: 220, overflowY: 'auto', marginTop: 8, border: '1px solid var(--border)', borderRadius: 10, padding: '4px 10px' }}>
+                        {Object.entries(porProductoOnu).map(([prod, lista]) => (
+                          <div key={prod}>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', padding: '8px 0 2px' }}>{prod}</div>
+                            {lista.map(o => (
+                              <label key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, fontSize: 13, fontFamily: 'var(--font-mono)', cursor: 'pointer', wordBreak: 'break-all' }}>
+                                <input data-tr-onu={o.id} type="checkbox" checked={onusSel.includes(o.id)} onChange={() => alternar(o.id)} style={{ width: 18, height: 18, flexShrink: 0, accentColor: 'var(--accent)' }} />
+                                {o.codigoPon}
+                              </label>
+                            ))}
+                          </div>
+                        ))}
+                        {onusVisibles.length === 0 && onus.length > 0 && <div style={{ fontSize: 12, color: 'var(--txt-3)', padding: '10px 0' }}>Ninguna ONU coincide con «{buscar}»</div>}
+                        {onusBloqueadas.length > 0 && !q && (
+                          <div style={{ marginTop: 6, borderTop: onus.length ? '1px dashed var(--border)' : 'none' }}>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', padding: '8px 0 2px' }}>No se pueden pasar</div>
+                            {onusBloqueadas.map(o => (
+                              <div key={o.id} data-tr-bloqueada={o.id} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, fontSize: 12.5, color: 'var(--txt-3)', opacity: 0.8, wordBreak: 'break-all' }}>
+                                <input type="checkbox" disabled aria-label={`${o.codigoPon} bloqueada`} style={{ width: 18, height: 18, flexShrink: 0 }} />
+                                <span><span style={{ fontFamily: 'var(--font-mono)' }}>{o.codigoPon}</span> · {o.motivo}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </TrBloque>
+                  )}
+
+                  {filasMetros.length > 0 && (
+                    <TrBloque titulo="Rollos y cables (en metros)" contador={filasMetros.length}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {filasMetros.map(f => <TrMaterial key={f.productoId} f={f} onCambio={v => setValores(s => ({ ...s, [f.productoId]: v }))} />)}
+                      </div>
+                    </TrBloque>
+                  )}
+
+                  {filasOtros.length > 0 && (
+                    <TrBloque titulo="Otros materiales (por cantidad)" contador={filasOtros.length}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {filasOtros.map(f => <TrMaterial key={f.productoId} f={f} onCambio={v => setValores(s => ({ ...s, [f.productoId]: v }))} />)}
+                      </div>
+                    </TrBloque>
+                  )}
+
+                  <div style={{ marginBottom: 16 }}>
+                    <label htmlFor="trp-coment" style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', letterSpacing: '0.04em', marginBottom: 5 }}>COMENTARIO (opcional)</label>
+                    <input id="trp-coment" value={comentario} onChange={e => setComentario(e.target.value)} placeholder="Ej: el técnico se va, pasa su material" style={campo} />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Pie fijo */}
+            <div style={{ padding: '12px 18px', borderTop: '1px solid var(--border)', background: 'var(--bg-card)', flexShrink: 0 }}>
+              <div data-tr-resumen role={msgVacio ? 'alert' : undefined} style={{ fontSize: 12.5, color: msgVacio ? 'var(--red)' : 'var(--txt-2)', fontWeight: msgVacio ? 600 : 400, marginBottom: 10, minHeight: 18 }}>
+                {msgVacio
+                  ? msgVacio
+                  : hayAlgo
+                    ? <>Se pasará{destino ? <> a <b style={{ color: 'var(--accent)' }}>{nombreDe(destino)}</b></> : ''}: <b>{resumenCorto}</b></>
+                    : 'Aún no has elegido nada para pasar.'}
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                <button type="button" onClick={cerrar} style={{ ...btnBase, background: 'transparent', color: 'var(--txt-2)', borderColor: 'var(--border-2)', flex: '0 0 auto' }}>Cancelar</button>
+                <button type="button" data-tr-continuar onClick={intentar} disabled={sinCarga}
+                  style={{ ...btnBase, background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)', flex: '1 1 200px', opacity: sinCarga ? 0.5 : 1, cursor: sinCarga ? 'not-allowed' : 'pointer' }}>
+                  {textoConfirmar}
+                </button>
+              </div>
+            </div>
+          </>
         ) : (
           <>
-            {(onus.length > 0 || onusBloqueadas.length > 0) && (
-              <div>
-                <div style={seccion}>ONUs (por código)</div>
-                <Input
-                  data-tr-buscar
-                  value={buscar}
-                  onChange={e => setBuscar(e.target.value)}
-                  onKeyDown={alEscanear}
-                  placeholder="Buscar o escanear código y Enter"
-                />
-                <div style={{ maxHeight: 190, overflowY: 'auto', marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {Object.entries(porProductoOnu).map(([prod, lista]) => (
-                    <div key={prod}>
-                      <div style={{ fontSize: 11, color: 'var(--txt-3)', marginBottom: 3 }}>{prod}</div>
-                      {lista.map(o => (
-                        <label key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 4px', fontSize: 12, fontFamily: 'var(--font-mono)', cursor: 'pointer', wordBreak: 'break-all' }}>
-                          <input data-tr-onu={o.id} type="checkbox" checked={onusSel.includes(o.id)} onChange={() => alternar(o.id)} />
-                          {o.codigoPon}
-                        </label>
-                      ))}
-                    </div>
-                  ))}
-                  {onusBloqueadas.map(o => (
-                    <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 4px', fontSize: 12, color: 'var(--txt-3)', opacity: 0.7, wordBreak: 'break-all' }}>
-                      <input type="checkbox" disabled />
-                      <span style={{ fontFamily: 'var(--font-mono)' }}>{o.codigoPon}</span> · {o.motivo}
-                    </div>
-                  ))}
-                </div>
+            {/* Confirmación */}
+            <div data-tr-confirmar style={{ flex: 1, overflowY: 'auto', padding: '20px 18px' }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--txt)', fontFamily: 'var(--font-display)', marginBottom: 4 }}>¿Confirmas pasar {resumenCorto}?</div>
+              <div style={{ fontSize: 13, color: 'var(--txt-2)', marginBottom: 14 }}>
+                De <b>{nombreDe(origen)}</b> a <b style={{ color: 'var(--accent)' }}>{nombreDe(destino)}</b>. El cambio es directo y queda registrado.
               </div>
-            )}
-
-            {filas.length > 0 && (
-              <div>
-                <div style={seccion}>Materiales</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {filas.map(f => {
-                    const medible = f.tipo === 'METROS';
-                    const sinSaldo = f.disponible <= 0;
-                    const nota = f.deuda > 0
-                      ? `Tiene deuda de ${f.deuda} ${f.unidad}`
-                      : (f.retirados > 0 || f.enDevolucion > 0)
-                        ? [f.retirados > 0 && `${f.retirados} retirados de clientes`, f.enDevolucion > 0 && `${f.enDevolucion} ${f.unidad} en devolución`].filter(Boolean).join(' · ')
-                        : null;
-                    return (
-                      <div key={f.productoId} style={{ opacity: sinSaldo ? 0.55 : 1 }}>
-                        <Input
-                          label={`${f.nombre} — ${medible ? 'METROS' : 'CANTIDAD'}`}
-                          data-tr-material={f.productoId}
-                          type="number" min={1} step={1} max={f.disponible}
-                          disabled={sinSaldo}
-                          value={f.txt}
-                          onChange={e => setValores(v => ({ ...v, [f.productoId]: e.target.value }))}
-                          placeholder={sinSaldo ? '—' : `Máx. ${f.disponible}`}
-                          error={f.error || undefined}
-                        />
-                        <div style={{ fontSize: 11, color: 'var(--txt-3)', marginTop: 3 }}>
-                          Disponible: {f.disponible} {f.unidad}{medible ? ` (rollo de ${f.metrosPorUnidad} m)` : ''}{nota ? ` · ${nota}` : ''}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {onusElegidas.length > 0 && (
+                  <div style={{ padding: '10px 12px', background: 'var(--bg-3)', borderRadius: 8, fontSize: 13 }}>
+                    <b>{onusElegidas.length} ONU{onusElegidas.length > 1 ? 's' : ''}</b>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--txt-2)', marginTop: 4, wordBreak: 'break-all' }}>{onusElegidas.map(o => o.codigoPon).join(', ')}</div>
+                  </div>
+                )}
+                {elegidos.map(f => (
+                  <div key={f.productoId} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '10px 12px', background: 'var(--bg-3)', borderRadius: 8, fontSize: 13 }}>
+                    <span>{f.nombre}</span>
+                    <b style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>{f.n} {f.tipo === 'METROS' ? 'm' : f.unidad}</b>
+                  </div>
+                ))}
               </div>
-            )}
-
-            {items.length === 0 && onus.length === 0 && onusBloqueadas.length === 0 && (
-              <div style={{ fontSize: 12, color: 'var(--txt-3)' }}>Este técnico no tiene material para pasar.</div>
-            )}
+              {comentario.trim() && <div style={{ fontSize: 12.5, color: 'var(--txt-3)', marginTop: 12 }}>Comentario: {comentario.trim()}</div>}
+            </div>
+            <div style={{ padding: '12px 18px', borderTop: '1px solid var(--border)', display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap', flexShrink: 0 }}>
+              <button type="button" onClick={() => setPaso('editar')} disabled={mut.isPending} style={{ ...btnBase, background: 'transparent', color: 'var(--txt-2)', borderColor: 'var(--border-2)' }}>Volver</button>
+              <button type="button" data-tr-enviar onClick={() => mut.mutate()} disabled={mut.isPending}
+                style={{ ...btnBase, background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)', flex: '1 1 200px', opacity: mut.isPending ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                {mut.isPending && <Spinner size={14} color="currentColor" />}
+                {mut.isPending ? 'Pasando…' : 'Sí, pasar material'}
+              </button>
+            </div>
           </>
         )}
-
-        <Input
-          label="COMENTARIO (opcional)"
-          value={comentario}
-          onChange={e => setComentario(e.target.value)}
-          placeholder="Ej: el técnico se va, pasa su material"
-        />
-
-        {hayAlgo && destino && (
-          <div data-tr-resumen style={{ padding: '10px 12px', background: 'var(--bg-3)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12.5, color: 'var(--txt-2)' }}>
-            <b style={{ color: 'var(--accent)' }}>{nombreDe(destino)}</b> recibirá: {resumen.join(', ')}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap', paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-          <Btn variant="ghost" onClick={onClose}>Cancelar</Btn>
-          <Btn variant="primary" onClick={() => mut.mutate()} loading={mut.isPending} disabled={!destinoId || !hayAlgo || hayError || mut.isPending}>
-            Confirmar traspaso
-          </Btn>
-        </div>
       </div>
-    </Modal>
+    </div>,
+    document.body
   );
 }
 
@@ -1035,6 +1316,7 @@ function ModalRecomponer({ open, onClose, tecnicos }) {
 
   // Materiales por cantidad/metros (las ONUs con código PON se manejan aparte)
   const materiales = (data?.asignaciones || [])
+    .filter(a => a.esBase !== false)   // solo el material de su sede base
     .filter(a => !(data?.onus || []).some(o => o.productoId === a.productoId))
     .map(a => ({ ...a, disponible: Number(a.cantidad) - Number(a.gastadoTotal || 0) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre));
@@ -1072,7 +1354,7 @@ function ModalRecomponer({ open, onClose, tecnicos }) {
           <label style={labelStyle}>TÉCNICO</label>
           <select value={tecnicoId} onChange={e => { setTecnicoId(e.target.value); setProductoId(''); setDescontar(''); }} style={selectStyle}>
             <option value="">Selecciona un técnico…</option>
-            {(tecnicos || []).map(t => (
+            {(tecnicos || []).filter(t => !t.visitante).map(t => (
               <option key={t.id} value={t.id}>{t.usuario.nombre} {t.usuario.apellido}</option>
             ))}
           </select>
@@ -1140,24 +1422,47 @@ function ModalRecomponer({ open, onClose, tecnicos }) {
 }
 
 // ── Modal Editar ──────────────────────────────────────────────
-function ModalEditar({ open, onClose, tecnico }) {
+function ModalEditar({ open, onClose, tecnico, onCambiarSede }) {
   const qc = useQueryClient();
   const [form, setForm] = useState({ nombre:'', apellido:'', telefono:'', zonaAsignada:'', vehiculo:'' });
+  const [extra, setExtra] = useState([]);   // ids de las sedes donde también trabaja
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
 
   React.useEffect(() => {
-    if (tecnico) setForm({
-      nombre:       tecnico.usuario?.nombre      || '',
-      apellido:     tecnico.usuario?.apellido    || '',
-      telefono:     tecnico.usuario?.telefono    || '',
-      zonaAsignada: tecnico.zonaAsignada         || '',
-      vehiculo:     tecnico.vehiculo             || '',
-    });
+    if (tecnico) {
+      setForm({
+        nombre:       tecnico.usuario?.nombre      || '',
+        apellido:     tecnico.usuario?.apellido    || '',
+        telefono:     tecnico.usuario?.telefono    || '',
+        zonaAsignada: tecnico.zonaAsignada         || '',
+        vehiculo:     tecnico.vehiculo             || '',
+      });
+      setExtra((tecnico.sedesExtra || []).map(s => s.id));
+    }
   }, [tecnico]);
 
+  const { data: sedes } = useQuery({
+    queryKey: ['sedes-para-envio'],
+    queryFn:  () => sedesApi.listarParaEnvio().then(r => r.data),
+    enabled:  open,
+  });
+  const baseId = tecnico?.usuario?.sede?.id;
+  const otras  = (sedes || []).filter(s => s.id !== baseId && s.activo !== false);
+  const extraOriginal = (tecnico?.sedesExtra || []).map(s => s.id);
+  const cambioExtra = [...extra].sort().join(',') !== [...extraOriginal].sort().join(',');
+  const alternar = (id) => setExtra(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+
   const mut = useMutation({
-    mutationFn: () => tecnicosApi.actualizar(tecnico.id, form),
-    onSuccess:  () => { toast.success('Técnico actualizado'); qc.invalidateQueries(['tecnicos']); onClose(); },
+    mutationFn: async () => {
+      await tecnicosApi.actualizar(tecnico.id, form);
+      return cambioExtra ? (await tecnicosApi.sedesExtra(tecnico.id, extra)).data : null;
+    },
+    onSuccess:  (r) => {
+      toast.success('Técnico actualizado');
+      (r?.avisos || []).forEach(a => toast(a.mensaje, { icon: '⚠️', duration: 8000 }));
+      qc.invalidateQueries(['tecnicos']);
+      onClose();
+    },
     onError:    e  => toast.error(e.response?.data?.error || 'Error'),
   });
 
@@ -1181,9 +1486,192 @@ function ModalEditar({ open, onClose, tecnico }) {
           <Input label="Vehículo" value={form.vehiculo} onChange={e => set('vehiculo', e.target.value)} placeholder="Moto / Camioneta" />
         </div>
       </div>
+
+      {/* Sedes donde también trabaja */}
+      {tecnico.puedeGestionar !== false && (
+        <div style={{ marginBottom: 20, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--bg-3)' }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', letterSpacing: '0.04em', marginBottom: 4 }}>SEDES DONDE TAMBIÉN TRABAJA</div>
+          <div style={{ fontSize: 11, color: 'var(--txt-3)', marginBottom: 8 }}>
+            Su sede es {tecnico.usuario?.sede?.nombre || '—'}. Las que marques podrán darle órdenes y material, y recibirán lo que devuelva de ellas.
+          </div>
+          {otras.length === 0 ? (
+            <div style={{ fontSize: 12, color: 'var(--txt-3)' }}>No hay otras sedes.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {otras.map(s => (
+                <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--txt)', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={extra.includes(s.id)} onChange={() => alternar(s.id)} />
+                  {s.nombre}
+                </label>
+              ))}
+            </div>
+          )}
+          {onCambiarSede && (
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
+              <Btn variant="ghost" size="sm" icon={<Building2 size={12}/>} onClick={() => onCambiarSede(tecnico)}>
+                Cambiar de sede…
+              </Btn>
+            </div>
+          )}
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', paddingTop: 16, borderTop: '1px solid var(--border)' }}>
         <Btn variant="ghost" onClick={onClose}>Cancelar</Btn>
         <Btn variant="primary" onClick={() => mut.mutate()} loading={mut.isPending}>Guardar cambios</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+// ── Modal Cambiar de sede ─────────────────────────────────────
+// Pasa al técnico a OTRA sede base llevándose todo su material (lo de la sede anterior).
+function ModalCambiarSede({ open, onClose, tecnico }) {
+  const qc = useQueryClient();
+  const [sedeId,    setSedeId]    = useState('');
+  const [motivo,    setMotivo]    = useState('');
+  const [confirmar, setConfirmar] = useState(false);
+
+  React.useEffect(() => { if (open) { setSedeId(''); setMotivo(''); setConfirmar(false); } }, [open, tecnico?.id]);
+
+  const { data: sedes } = useQuery({
+    queryKey: ['sedes-para-envio'],
+    queryFn:  () => sedesApi.listarParaEnvio().then(r => r.data),
+    enabled:  open,
+  });
+  const baseId = tecnico?.usuario?.sede?.id;
+  const destinos = (sedes || []).filter(s => s.id !== baseId && s.activo !== false);
+
+  const { data: plan, isFetching, error: errPlan } = useQuery({
+    queryKey: ['cambio-sede', tecnico?.id, sedeId],
+    queryFn:  () => tecnicosApi.resumenCambioSede(tecnico.id, sedeId).then(r => r.data),
+    enabled:  open && !!tecnico?.id && !!sedeId,
+    staleTime: 0,
+    retry: false,
+  });
+
+  const mut = useMutation({
+    mutationFn: () => tecnicosApi.cambiarSede(tecnico.id, { sedeId, motivo: motivo.trim() }),
+    onSuccess: () => {
+      toast.success(`${tecnico.usuario?.nombre} ahora es de ${plan?.a?.nombre || 'la nueva sede'}`);
+      qc.invalidateQueries(['tecnicos']);
+      qc.invalidateQueries(['inventario-tecnico']);
+      onClose();
+    },
+    onError: e => {
+      toast.error(e.response?.data?.error || 'Error al cambiar de sede');
+      qc.invalidateQueries(['cambio-sede', tecnico?.id, sedeId]);
+      setConfirmar(false);
+    },
+  });
+
+  if (!tecnico) return null;
+  const nombre = `${tecnico.usuario?.nombre || ''} ${tecnico.usuario?.apellido || ''}`.trim();
+  const b = plan?.bloqueos;
+  const hayMaterial = plan && (plan.items.length > 0 || plan.onus.length > 0 || plan.recojos > 0);
+  const puede = !!plan && !plan.hayBloqueos && motivo.trim().length >= 3;
+
+  const lineaItem = (it) => {
+    if (it.tipo === 'ONU') return `${it.unidades} ONU${it.unidades !== 1 ? 's' : ''} de ${it.producto}`;
+    if (it.tipo === 'METROS') {
+      const partes = [];
+      if (it.rollos > 0) partes.push(`${it.rollos} rollo${it.rollos !== 1 ? 's' : ''}`);
+      if (it.sueltos !== 0) partes.push(`${it.sueltos} m`);
+      return it.deuda > 0 ? `${it.producto}: debe ${it.deuda} m (la deuda también pasa)` : `${it.producto}: ${partes.join(' + ')} (${it.metros} m)`;
+    }
+    return it.deuda > 0 ? `${it.producto}: debe ${it.deuda} (la deuda también pasa)` : `${it.unidades} de ${it.producto}`;
+  };
+
+  const selectStyle = {
+    width: '100%', padding: '9px 10px', background: 'var(--bg-3)', border: '1px solid var(--border-2)',
+    borderRadius: 8, color: 'var(--txt)', fontSize: 13, outline: 'none', fontFamily: 'inherit',
+  };
+  const labelStyle = { display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', marginBottom: 5, letterSpacing: '0.04em' };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Cambiar de sede" width={520}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', background: 'var(--bg-3)', borderRadius: 10 }}>
+          <Avatar nombre={tecnico.usuario?.nombre} apellido={tecnico.usuario?.apellido} size={36} />
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>{nombre}</div>
+            <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>Hoy es de {tecnico.usuario?.sede?.nombre || '—'}</div>
+          </div>
+        </div>
+
+        <div>
+          <label style={labelStyle}>PASA A LA SEDE</label>
+          <select value={sedeId} onChange={e => { setSedeId(e.target.value); setConfirmar(false); }} style={selectStyle}>
+            <option value="">Selecciona la sede…</option>
+            {destinos.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+          </select>
+        </div>
+
+        {sedeId && isFetching && <div style={{ padding: 8 }}><Spinner size={18}/></div>}
+        {sedeId && errPlan && (
+          <div style={{ fontSize: 12, color: 'var(--red)', padding: '8px 12px', background: 'var(--red-bg)', borderRadius: 8, borderLeft: '3px solid var(--red)' }}>
+            {errPlan.response?.data?.error || 'No se pudo revisar el cambio'}
+          </div>
+        )}
+
+        {plan && !isFetching && (
+          <>
+            <div style={{ padding: '10px 12px', background: 'var(--bg-3)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12, color: 'var(--txt-2)' }}>
+              <div style={{ fontWeight: 700, marginBottom: 6, color: 'var(--txt)' }}>Se mueve de {plan.de.nombre} a {plan.a.nombre}</div>
+              {!hayMaterial ? (
+                <div>No tiene material de {plan.de.nombre}.</div>
+              ) : (
+                <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {plan.items.map(it => <li key={it.productoId}>{lineaItem(it)}</li>)}
+                  {plan.recojos > 0 && <li>{plan.recojos} equipo{plan.recojos !== 1 ? 's' : ''} recogido{plan.recojos !== 1 ? 's' : ''} en mano</li>}
+                </ul>
+              )}
+              {plan.onus.length > 0 && (
+                <div style={{ marginTop: 6, fontFamily: 'var(--font-mono)', fontSize: 11, color: '#7c3aed' }}>◈ {plan.onus.map(o => o.codigoPon).join(', ')}</div>
+              )}
+              <div style={{ marginTop: 6, color: 'var(--txt-3)' }}>
+                Lo que tenga de otras sedes donde también trabaja se queda donde está. Mejor hazlo cuando no esté trabajando.
+              </div>
+            </div>
+
+            {plan.hayBloqueos && (
+              <div style={{ fontSize: 12, color: 'var(--red)', padding: '10px 12px', background: 'var(--red-bg)', borderRadius: 8, borderLeft: '3px solid var(--red)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ fontWeight: 700 }}>Antes de cambiarlo, resuelve esto:</div>
+                {b.devoluciones.map(d => <div key={`d${d.id}`}>• Devolución #{d.id} pendiente de revisar en {plan.de.nombre}</div>)}
+                {b.recojosEnRevision.length > 0 && <div>• {b.recojosEnRevision.length} equipo(s) en revisión en {plan.de.nombre}</div>}
+                {b.ordenes.map(o => (
+                  <div key={o.id}>
+                    • Orden <a href={`/ordenes/${o.id}`} target="_blank" rel="noreferrer" style={{ color: 'inherit', fontWeight: 700 }}>{o.nServicio || o.id.slice(0, 8)}</a>
+                    {o.abonado ? ` (${o.abonado})` : ''} de {o.sede || 'otra sede'} que no podrá atender: libérala o reasígnala
+                  </div>
+                ))}
+                {b.dni && <div>• {b.dni}</div>}
+              </div>
+            )}
+
+            <Input
+              label="MOTIVO *"
+              value={motivo}
+              onChange={e => setMotivo(e.target.value)}
+              placeholder="Ej: lo trasladan a la sede de Naranjillo"
+            />
+          </>
+        )}
+
+        {confirmar && plan && (
+          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)', padding: '10px 12px', background: 'rgba(217,119,6,0.1)', borderRadius: 8, border: '1px solid rgba(217,119,6,0.3)' }}>
+            {nombre} pasará a ser de {plan.a.nombre} y su material de {plan.de.nombre} se mueve con él. ¿Confirmas?
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+          <Btn variant="ghost" onClick={onClose}>Cancelar</Btn>
+          {!confirmar ? (
+            <Btn variant="primary" onClick={() => setConfirmar(true)} disabled={!puede}>Cambiar de sede</Btn>
+          ) : (
+            <Btn variant="primary" onClick={() => mut.mutate()} loading={mut.isPending}>Sí, cambiar</Btn>
+          )}
+        </div>
       </div>
     </Modal>
   );
@@ -1242,11 +1730,16 @@ export default function TecnicosPage() {
   const [tecnicoPass,     setTecnicoPass]     = useState(null);
   const [tecnicoInventario, setTecnicoInventario] = useState(null);
   const [tecnicoTraspaso, setTecnicoTraspaso] = useState(null);
+  const [tecnicoSede,     setTecnicoSede]     = useState(null);
+  const [filtroOrigen,    setFiltroOrigen]    = useState('todos');   // todos | propios | otras
 
   const { data: tecnicos, isLoading } = useQuery({
     queryKey: ['tecnicos'],
     queryFn:  () => tecnicosApi.listar().then(r => r.data),
   });
+  const propios    = (tecnicos || []).filter(t => !t.visitante);
+  const visitantes = (tecnicos || []).filter(t => t.visitante);
+  const lista = filtroOrigen === 'propios' ? propios : filtroOrigen === 'otras' ? visitantes : (tecnicos || []);
 
   const toggleActivoMut = useMutation({
     mutationFn: ({ id, activo }) => tecnicosApi.actualizar(id, { activo }),
@@ -1267,7 +1760,8 @@ export default function TecnicosPage() {
             Técnicos
           </h1>
           <p style={{ color: 'var(--txt-3)', fontSize: 12, marginTop: 4 }}>
-            {tecnicos?.length || 0} técnico{tecnicos?.length !== 1 ? 's' : ''} en {usuario?.sede?.nombre || 'tu sede'}
+            {propios.length} técnico{propios.length !== 1 ? 's' : ''} en {usuario?.sede?.nombre || 'tu sede'}
+            {visitantes.length > 0 && ` · ${visitantes.length} de otra sede`}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -1284,20 +1778,29 @@ export default function TecnicosPage() {
         </div>
       </div>
 
+      {visitantes.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+          {[['todos', 'Todos'], ['propios', 'De mi sede'], ['otras', 'De otras sedes']].map(([id, label]) => (
+            <Btn key={id} size="sm" variant={filtroOrigen === id ? 'primary' : 'ghost'} onClick={() => setFiltroOrigen(id)}>{label}</Btn>
+          ))}
+        </div>
+      )}
+
       {isLoading ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: 60 }}><Spinner size={28}/></div>
       ) : (tecnicos || []).length === 0 ? (
         <Empty icon="👷" title="Sin técnicos registrados" subtitle="Agrega tu primer técnico instalador"/>
       ) : (
         <Card style={{ padding: 0, overflow: 'hidden' }}>
-          {(tecnicos || []).map((t, idx) => {
+          {lista.map((t, idx) => {
             const inventarioAbierto = tecnicoInventario?.id === t.id;
+            const gestiona = t.puedeGestionar !== false;   // el admin de una sede extra solo ve y asigna
             return (
               <React.Fragment key={t.id}>
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 14,
                   padding: '14px 18px',
-                  borderBottom: (idx < tecnicos.length - 1 && !inventarioAbierto) ? '1px solid var(--border)' : 'none',
+                  borderBottom: (idx < lista.length - 1 && !inventarioAbierto) ? '1px solid var(--border)' : 'none',
                   transition: 'background .15s',
                 }}
                   className="tec-row"
@@ -1316,6 +1819,11 @@ export default function TecnicosPage() {
                         {t.usuario.nombre} {t.usuario.apellido}
                       </span>
                       <Badge color={t.activo ? 'green' : 'gray'}>{t.activo ? '● Activo' : '○ Inactivo'}</Badge>
+                      {t.visitante && <Badge color="blue">De {t.sedeBase?.nombre || 'otra sede'}</Badge>}
+                      {t.soloMaterial && <Badge color="gray">Ya no trabaja aquí · tiene material</Badge>}
+                      {!t.visitante && (t.sedesExtra || []).length > 0 && (
+                        <Badge color="blue">También en: {t.sedesExtra.map(s => s.nombre).join(', ')}</Badge>
+                      )}
                       {t._count?.ordenes > 0 && (
                         <Badge color="yellow">{t._count.ordenes} orden{t._count.ordenes !== 1 ? 'es' : ''}</Badge>
                       )}
@@ -1348,7 +1856,7 @@ export default function TecnicosPage() {
                       >
                         <span className="tec-btn-label">Inventario</span>
                       </Btn>
-                      {usuario?.rol !== 'SUPERVISOR' && (<>
+                      {usuario?.rol !== 'SUPERVISOR' && gestiona && (<>
                       <Btn variant="ghost" size="sm" icon={<Pencil size={11}/>}   onClick={() => setTecnicoEditar(t)}>
                         <span className="tec-btn-label">Editar</span>
                       </Btn>
@@ -1375,7 +1883,7 @@ export default function TecnicosPage() {
                 {/* Inventario desglosado inline */}
                 {inventarioAbierto && (
                   <PanelInventario tecnico={t} onClose={() => setTecnicoInventario(null)}
-                    onTraspaso={['ADMIN', 'SUPERADMIN', 'OPERADOR_NOC'].includes(usuario?.rol) ? () => setTecnicoTraspaso(t) : undefined} />
+                    onTraspaso={['ADMIN', 'SUPERADMIN', 'OPERADOR_NOC'].includes(usuario?.rol) && !t.visitante ? () => setTecnicoTraspaso(t) : undefined} />
                 )}
               </React.Fragment>
             );
@@ -1386,7 +1894,9 @@ export default function TecnicosPage() {
       <ModalCrear       open={showCrear}             onClose={() => setShowCrear(false)} />
       <ModalRecomponer  open={showRecomponer}        onClose={() => setShowRecomponer(false)} tecnicos={tecnicos} />
       <ModalTraspaso    open={!!tecnicoTraspaso}      onClose={() => setTecnicoTraspaso(null)}   origen={tecnicoTraspaso} tecnicos={tecnicos} />
-      <ModalEditar      open={!!tecnicoEditar}        onClose={() => setTecnicoEditar(null)}    tecnico={tecnicoEditar} />
+      <ModalEditar      open={!!tecnicoEditar}        onClose={() => setTecnicoEditar(null)}    tecnico={tecnicoEditar}
+                        onCambiarSede={(t) => { setTecnicoEditar(null); setTecnicoSede(t); }} />
+      <ModalCambiarSede open={!!tecnicoSede}          onClose={() => setTecnicoSede(null)}       tecnico={tecnicoSede} />
       <ModalPassword    open={!!tecnicoPass}          onClose={() => setTecnicoPass(null)}       tecnico={tecnicoPass} />
     </div>
   );

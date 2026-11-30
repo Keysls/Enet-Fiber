@@ -1,4 +1,6 @@
 const prisma = require('../utils/prisma');
+const { tecnicoTrabajaEn } = require('../utils/sedeApoyo');
+const { elegirSedeConsumo } = require('../utils/inventarioSedes');
 
 // Devuelve el registro del técnico logueado si está asignado a ese trabajo;
 // null si no es técnico o no está asignado. Se reutiliza en obtener/editar/
@@ -138,7 +140,8 @@ const crear = async (req, res, next) => {
         where: { id: { in: tecnicosFinales } },
         include: { usuario: { select: { sedeId: true } } },
       });
-      const foraneos = tecnicos.filter(t => t.usuario.sedeId !== sedeId);
+      const foraneos = [];
+      for (const t of tecnicos) if (!(await tecnicoTrabajaEn(t, sedeId))) foraneos.push(t);
       if (foraneos.length > 0)
         return res.status(400).json({ error: 'Uno o más técnicos no pertenecen a esta sede' });
     }
@@ -242,22 +245,25 @@ const agregarMaterial = async (req, res, next) => {
     if (itemsValidos.length === 0)
       return res.status(400).json({ error: 'Ningún item válido' });
 
-    // Registrar consumos — igual que registrarConsumo pero con trabajoPEId
-    await Promise.all(
-      itemsValidos.map(i =>
-        prisma.consumoTecnico.create({
-          data: {
-            tecnicoId:   tecnico.id,
-            sedeId:      tecnico.sedeId,
-            productoId:  i.productoId,
-            cantidad:    i.cantidad,
-            motivo:      'PLANTA_EXTERNA',
-            descripcion: comentario || null,
-            trabajoPEId: req.params.id,  // ← la única diferencia
-          },
-        })
-      )
-    );
+    // Registrar consumos — igual que registrarConsumo pero con trabajoPEId.
+    // sedeId = sede de la que sale el material (regla de elegirSedeConsumo); sedeTrabajoId = sede del trabajo
+    for (const i of itemsValidos) {
+      const sedeOrigen = await elegirSedeConsumo(prisma, tecnico, {
+        productoId: i.productoId, cantidad: i.cantidad, sedeTrabajoId: trabajo.sedeId,
+      });
+      await prisma.consumoTecnico.create({
+        data: {
+          tecnicoId:   tecnico.id,
+          sedeId:      sedeOrigen,
+          sedeTrabajoId: trabajo.sedeId,
+          productoId:  i.productoId,
+          cantidad:    i.cantidad,
+          motivo:      'PLANTA_EXTERNA',
+          descripcion: comentario || null,
+          trabajoPEId: req.params.id,  // ← la única diferencia
+        },
+      });
+    }
 
     res.status(201).json({ ok: true, message: 'Material registrado correctamente' });
   } catch (err) { next(err); }
@@ -321,7 +327,7 @@ const agregarTecnico = async (req, res, next) => {
     if (!tecnico || !tecnico.activo)
       return res.status(404).json({ error: 'Técnico no encontrado' });
 
-    if (tecnico.usuario.sedeId !== trabajo.sedeId)
+    if (!(await tecnicoTrabajaEn(tecnico, trabajo.sedeId)))
       return res.status(400).json({ error: 'El técnico no pertenece a la sede de este trabajo' });
 
     await prisma.tecnicoEnTrabajoPE.create({

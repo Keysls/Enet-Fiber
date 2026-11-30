@@ -1205,7 +1205,7 @@ export default function AdminAlmacenInventario() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <Select label="Técnico" value={asignacion.tecnico_id} onChange={e => setAsignacion({ ...asignacion, tecnico_id: e.target.value })}>
               <option value="">Seleccionar...</option>
-              {(tecnicosQ.data || []).map(t => <option key={t.id} value={t.id}>{`${t.usuario?.nombre || t.nombre} ${t.usuario?.apellido || ''}`.trim()}</option>)}
+              {(tecnicosQ.data || []).filter(t => !t.soloMaterial).map(t => <option key={t.id} value={t.id}>{`${t.usuario?.nombre || t.nombre} ${t.usuario?.apellido || ''}`.trim()}{t.visitante && t.sedeBase ? ` · De ${t.sedeBase.nombre}` : ''}</option>)}
             </Select>
             <ProductSearch label="Buscar item" search={asignacionSearch} setSearch={setAsignacionSearch} products={stock.filter(s => s.cantidad > 0)} selected={asignacion.items} onAdd={p => setAsignacion({ ...asignacion, items: [...asignacion.items, { producto_id: String(p.producto_id), cantidad: '' }] })} />
             <ItemsList stock={stock} items={asignacion.items} setItems={items => setAsignacion({ ...asignacion, items })} sedeId={sedeId} />

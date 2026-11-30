@@ -11,7 +11,7 @@ const {
   TIPOS_NOC_TECNICO, TIPOS_SOLO_NOC,
   TIPO_LABEL,
 } = require('../utils/tipoOrden');
-const { sedesQueAtiende, filtroSedes, puedeAtender } = require('../utils/sedeApoyo');
+const { sedesQueAtiende, filtroSedes, puedeAtender, tecnicoPuedeAtender, tecnicoTrabajaEn, sedesPoolTecnico } = require('../utils/sedeApoyo');
 const { esGerente } = require('../utils/alcance');
 
 // Tipos que el NOC PUEDE completar opcionalmente (sin técnico)
@@ -179,9 +179,11 @@ const listar = async (req, res, next) => {
 
     // DESPUÉS:
       if (rol === 'TECNICO') {
+        // Pool: su sede, las que apoya (ej. Nueva Cajamarca → Naranjillo) y sus sedes extra.
+        // Sus propias órdenes se ven siempre, aunque ya no sean de una sede suya.
+        const tecnicoPropio = await prisma.tecnico.findUnique({ where: { usuarioId: req.usuario.id }, select: { id: true } });
+        const sedesPool = await sedesPoolTecnico({ id: tecnicoPropio?.id, sedeId: miSede });
         where = {
-          // Su sede y, si apoya a otra (ej. Nueva Cajamarca → Naranjillo), también esa
-          sedeId: await filtroSedes(miSede),
           OR: [
             // Sus propias órdenes (ya tomadas por él, en cualquier estado del flujo)
             {
@@ -190,6 +192,7 @@ const listar = async (req, res, next) => {
             },
             // El pool: disponibles para cualquier técnico de la sede
             {
+              sedeId:    sedesPool.length > 1 ? { in: sedesPool } : miSede,
               estado:    'PENDIENTE_TECNICO',
               tecnicoId: null,
             },
@@ -471,7 +474,7 @@ const confirmarExcel = async (req, res, next) => {
       });
       if (!tecnico || !tecnico.activo)
         return res.status(404).json({ error: 'Técnico no encontrado o inactivo' });
-      if (tecnico.usuario.sedeId !== sedeId)
+      if (!(await tecnicoTrabajaEn(tecnico, sedeId)))
         return res.status(403).json({ error: 'El técnico no pertenece a tu sede' });
       tecnicoValidado = tecnico;
     }
@@ -652,7 +655,7 @@ const asignar = async (req, res, next) => {
     if (!tecnico || !tecnico.activo) return res.status(404).json({ error: 'Técnico no encontrado' });
 
     // El técnico debe ser de la sede de la orden o de una sede que la apoya
-    if (!(await puedeAtender(tecnico.usuario.sedeId, ordenActual.sedeId)))
+    if (!(await tecnicoPuedeAtender(tecnico, ordenActual.sedeId)))
       return res.status(403).json({ error: 'El técnico no pertenece a la sede de esta orden' });
 
     // ¿El contrato ya tiene WAN? Ahora que hay técnico, la orden puede heredarla.
@@ -728,11 +731,11 @@ const cambiarTecnico = async (req, res, next) => {
     if (tecnicoId) {
       nuevoTecnico = await prisma.tecnico.findUnique({
         where:   { id: tecnicoId },
-        include: { usuario: { select: { nombre: true, apellido: true } } },
+        include: { usuario: { select: { nombre: true, apellido: true, sedeId: true } } },
       });
       if (!nuevoTecnico || !nuevoTecnico.activo)
         return res.status(404).json({ error: 'Técnico no encontrado o inactivo' });
-      if (!(await puedeAtender(nuevoTecnico.sedeId, orden.sedeId)))
+      if (!(await tecnicoPuedeAtender(nuevoTecnico, orden.sedeId)))
         return res.status(403).json({ error: 'El técnico no pertenece a la sede de esta orden' });
       if (orden.tecnicoId === nuevoTecnico.id)
         return res.status(422).json({ error: 'La orden ya está asignada a ese técnico' });
@@ -905,7 +908,7 @@ const aceptar = async (req, res, next) => {
       where: { id: req.usuario.id },
       select: { sedeId: true },
     });
-    if (!(await puedeAtender(usuarioTecnico?.sedeId, orden.sedeId)))
+    if (!(await tecnicoPuedeAtender({ id: tecnico.id, sedeId: usuarioTecnico?.sedeId }, orden.sedeId)))
       return res.status(403).json({ error: 'Esta orden no pertenece a tu sede' });
 
     if (orden.estado !== 'PENDIENTE_TECNICO')

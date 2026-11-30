@@ -540,6 +540,9 @@ export default function MapaPage() {
                     <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
                       👷 {t.usuario.nombre} {t.usuario.apellido}
                     </div>
+                    {t.visitante && t.sedeBase && (
+                      <div style={{ fontSize: 11, color: '#3B9FD4', fontWeight: 600, marginBottom: 4 }}>De {t.sedeBase.nombre}</div>
+                    )}
                     <div style={{ fontSize: 11, color: activo ? '#3fb950' : '#94a3b8', fontWeight: 600, marginBottom: 4 }}>
                       {activo ? '● En línea' : '○ Sin señal reciente'}
                     </div>

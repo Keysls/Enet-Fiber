@@ -334,9 +334,13 @@ router.patch('/:id', requireRol('SUPERADMIN', 'ADMIN'), async (req, res, next) =
 
     // El gerente no tiene sede propia: se ignora cualquier sedeId que llegue
     const objetivo = sedeId !== undefined
-      ? await prisma.usuario.findUnique({ where: { id: req.params.id }, select: { rol: true } })
+      ? await prisma.usuario.findUnique({ where: { id: req.params.id }, select: { rol: true, sedeId: true } })
       : null;
     const ignorarSede = objetivo?.rol === 'GERENTE';
+
+    // La sede de un técnico no se cambia por aquí: su inventario y sus devoluciones se quedarían en la sede vieja.
+    if (objetivo?.rol === 'TECNICO' && (sedeId || null) !== (objetivo.sedeId || null))
+      return res.status(400).json({ error: 'La sede de un técnico se cambia en Técnicos → Cambiar de sede (así se lleva su material)' });
 
     const usuario = await prisma.usuario.update({
       where: { id: req.params.id },

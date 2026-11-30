@@ -4,6 +4,8 @@ const { encrypt, decrypt } = require('./siscadre/encryption');
 const { upsertContratoDesdeOrden, wanHeredableDelContrato, camposWanHeredada } = require('./ordenes.controller');
 const { TIPOS_NOC_TECNICO } = require('../utils/tipoOrden');
 const { sedesQueAtiende } = require('../utils/sedeApoyo');
+const { conCandado, candadoConexion } = require('../utils/siscadreLock');
+const { leerConfig: leerConfigAuto } = require('../jobs/siscadreAuto');
 
 
 // Mismos tipos que ordenes.controller.js — que el NOC completa manualmente sin técnico
@@ -153,7 +155,10 @@ const listarConexiones = async (req, res, next) => {
       },
       orderBy: { tipoServicio: 'asc' },
     });
-    res.json(conexiones);
+    // Configuración de la sincronización automática (solo informativa, para mostrarla en el panel)
+    const a = leerConfigAuto();
+    const auto = { activo: a.activo, cadaMin: a.cadaMin, desde: a.desde, hasta: a.hasta };
+    res.json(conexiones.map(c => ({ ...c, auto })));
   } catch (err) { next(err); }
 };
 
@@ -275,7 +280,7 @@ async function sincronizarConexion(conexion, sedeId) {
       return resultado;
     }
 
-    const [rows] = await conn.execute(conexion.siscadreScript);
+    const [rows] = await conn.execute({ sql: conexion.siscadreScript, timeout: 120000 });
     resultado.total = rows.length;
     console.log(`[siscadre] (${conexion.tipoServicio}) script devolvió ${rows.length} filas`);
 
@@ -477,10 +482,26 @@ const sincronizar = async (req, res, next) => {
       return res.status(400).json({ error: 'Ni esta sede ni las que apoya tienen conexión Siscadre configurada' });
     }
 
+    // Candado por conexión compartido con la sincronización automática:
+    // si una conexión se está sincronizando justo ahora, no se pisa.
     const resultados = [];
+    let ocupadas = 0;
     for (const conexion of conexiones) {
-      const r = await sincronizarConexion(conexion, conexion.sedeId);
-      resultados.push({ ...r, sedeId: conexion.sedeId, sedeNombre: conexion.sede.nombre });
+      const lock = await conCandado(candadoConexion(conexion.id), () => sincronizarConexion(conexion, conexion.sedeId));
+      if (lock.ocupado) {
+        ocupadas++;
+        resultados.push({
+          tipoServicio: conexion.tipoServicio, nuevas: 0, existentes: 0, errores: 0, total: 0, detalles: [],
+          errorConexion: 'Ya se está sincronizando, intenta en un momento',
+          sedeId: conexion.sedeId, sedeNombre: conexion.sede.nombre,
+        });
+        continue;
+      }
+      resultados.push({ ...lock.valor, sedeId: conexion.sedeId, sedeNombre: conexion.sede.nombre });
+    }
+    // Si TODAS estaban ocupadas, 409; si solo alguna, se informa en su resultado
+    if (ocupadas === conexiones.length) {
+      return res.status(409).json({ error: 'Ya se está sincronizando, intenta en un momento' });
     }
 
     const totales = resultados.reduce((acc, r) => ({
@@ -503,4 +524,4 @@ const sincronizar = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { listarConexiones, guardarConexion, eliminarConexion, probarConexion, sincronizar };
+module.exports = { listarConexiones, guardarConexion, eliminarConexion, probarConexion, sincronizar, sincronizarConexion };

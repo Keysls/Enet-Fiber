@@ -1,12 +1,20 @@
 const prisma = require('../utils/prisma');
 const { anotarMovimiento } = require('../utils/onuMovimientos');
 const { inicioDiaPeru, finDiaPeru } = require('../utils/fechaPeru');
+const { saldosPorSede } = require('../utils/inventarioSedes');
 
 // ── POST /api/stock/mi-devolucion ────────────────────────────
 // El tecnico registra una devolucion. Puede incluir:
 //   - items:   [{ productoId, cantidad }]   material regular sobrante
 //   - recojos: [{ recojoId }]               equipos recogidos de clientes
 //   - onuIds:  [id, id, ...]               ONUs asignadas que devuelve
+// Una devolución por sede: el material vuelve a la sede que lo entregó. Un técnico de una sola sede
+// genera una sola devolución, igual que siempre. Con material de varias sedes:
+//   - ONU → su sede (Onu.sedeId)
+//   - equipo recogido de un cliente → la sede del recojo (recojos.sede_id; sin sede = base)
+//   - material por cantidad → si la app manda items[].sedeId se respeta; si no, se reparte primero la
+//     sede base y luego las demás, según lo que le queda de cada una
+// La respuesta conserva `devolucionId` (la de la sede base, o la primera) y agrega `devolucionIds`.
 const registrarDevolucion = async (req, res, next) => {
   try {
     const usuarioId = req.usuario?.id;
@@ -16,28 +24,70 @@ const registrarDevolucion = async (req, res, next) => {
     });
     if (!tecnico) return res.status(404).json({ error: 'Tecnico no encontrado' });
     if (!tecnico.sedeId) return res.status(400).json({ error: 'Tecnico sin sede asignada' });
+    const baseId = tecnico.sedeId;
 
     const { items = [], recojos = [], onuIds = [], comentario } = req.body;
 
     if (items.length === 0 && recojos.length === 0 && onuIds.length === 0)
       return res.status(400).json({ error: 'Debe indicar al menos un item, recojo u ONU' });
 
+    // sedeId → { items: [{ productoId, cantidad }], onuIds: [id], recojoIds: [id] }
+    const grupos = new Map();
+    const grupo = (sedeId) => {
+      if (!grupos.has(sedeId)) grupos.set(sedeId, { items: [], onuIds: [], recojoIds: [] });
+      return grupos.get(sedeId);
+    };
+
     // ── Validar material regular ─────────────────────────────
     if (items.length > 0) {
       const asignaciones = await prisma.asignacionTecnico.findMany({
-        where: { tecnicoId: tecnico.id, sedeId: tecnico.sedeId },
+        where: { tecnicoId: tecnico.id },
       });
+      const pendientes = await prisma.devolucionDetalle.findMany({
+        where:  { devolucion: { tecnicoId: tecnico.id, estado: 'pendiente' } },
+        select: { productoId: true, cantidad: true, devolucion: { select: { sedeId: true } } },
+      });
+      const yaRepartido = new Map();   // `${productoId}|${sedeId}` → cantidad ya repartida en esta solicitud
       for (const item of items) {
         const productoId = Number(item.productoId);
         const cantidad   = Number(item.cantidad);
         if (!productoId || cantidad <= 0)
           return res.status(400).json({ error: 'Producto o cantidad invalidos' });
-        const asignacion = asignaciones.find(a => a.productoId === productoId);
-        const disponible = asignacion ? Number(asignacion.cantidad) : 0;
-        if (disponible < cantidad)
-          return res.status(400).json({
-            error: `Stock insuficiente para producto ID ${productoId}. Disponible: ${disponible}`,
-          });
+
+        const filasProducto = asignaciones.filter(a => a.productoId === productoId);
+        const reparto = new Map();   // sedeId → cantidad
+        if (item.sedeId) {
+          reparto.set(String(item.sedeId), cantidad);
+        } else if (filasProducto.length <= 1) {
+          reparto.set(filasProducto[0]?.sedeId ?? baseId, cantidad);
+        } else {
+          const saldos = await saldosPorSede(prisma, tecnico, { productoId });
+          const mpu = saldos[0]?.medible ? saldos[0].metrosPorUnidad : 1;
+          const orden = [...new Set([baseId, ...saldos.map(f => f.sedeId)])];
+          let resto = cantidad;
+          for (const sid of orden) {
+            const saldoSede = saldos.filter(f => f.sedeId === sid).reduce((s, f) => s + f.saldo, 0);
+            const enDevolucion = pendientes
+              .filter(p => p.productoId === productoId && p.devolucion.sedeId === sid)
+              .reduce((s, p) => s + Number(p.cantidad), 0);
+            const capacidad = Math.max(0, Math.floor(saldoSede / mpu) - enDevolucion - (yaRepartido.get(`${productoId}|${sid}`) || 0));
+            const toma = Math.min(resto, capacidad);
+            if (toma > 0) { reparto.set(sid, toma); resto -= toma; }
+          }
+          // Lo que no alcance queda en la sede base con la validación de siempre
+          if (resto > 0) reparto.set(baseId, (reparto.get(baseId) || 0) + resto);
+        }
+
+        for (const [sedeId, cant] of reparto) {
+          const asignacion = filasProducto.find(a => a.sedeId === sedeId);
+          const disponible = asignacion ? Number(asignacion.cantidad) : 0;
+          if (disponible < cant)
+            return res.status(400).json({
+              error: `Stock insuficiente para producto ID ${productoId}. Disponible: ${disponible}`,
+            });
+          grupo(sedeId).items.push({ productoId, cantidad: cant });
+          yaRepartido.set(`${productoId}|${sedeId}`, (yaRepartido.get(`${productoId}|${sedeId}`) || 0) + cant);
+        }
       }
     }
 
@@ -51,6 +101,7 @@ const registrarDevolucion = async (req, res, next) => {
       });
       if (onusEncontradas.length !== onuIds.length)
         return res.status(400).json({ error: 'Una o mas ONUs no son validas o ya fueron procesadas' });
+      for (const o of onusEncontradas) grupo(o.sedeId || baseId).onuIds.push(o.id);
     }
 
     // ── Validar recojos ──────────────────────────────────────
@@ -65,80 +116,91 @@ const registrarDevolucion = async (req, res, next) => {
       });
       if (encontrados.length !== recojoIds.length)
         return res.status(400).json({ error: 'Uno o mas recojos no son validos o ya fueron procesados' });
+      for (const r of encontrados) grupo(r.sedeId || baseId).recojoIds.push(r.id);
     }
 
-    // ── Crear devolucion ─────────────────────────────────────
-    const devolucion = await prisma.$transaction(async (tx) => {
-      const dev = await tx.devolucionTecnico.create({
-        data: {
-          tecnicoId:     tecnico.id,
-          sedeId:        tecnico.sedeId,
-          estado:        'pendiente',
-          comentario:    comentario || null,
-          registradoPor: String(usuarioId),
-          ...(items.length > 0 && {
-            detalles: {
-              create: items.map(item => ({
-                productoId: Number(item.productoId),
-                cantidad:   Number(item.cantidad),
-              })),
-            },
-          }),
-        },
-        include: { detalles: true },
-      });
+    // ── Crear las devoluciones (una por sede, la base primero) ──
+    const devoluciones = await prisma.$transaction(async (tx) => {
+      const creadas = [];
+      const sedesOrden = [...grupos.keys()].sort((a, b) => (a === baseId ? -1 : b === baseId ? 1 : 0));
 
-      // Marcar recojos como "en_revision" y guardar referencia a la devolucion
-      if (recojos.length > 0) {
-        await tx.recojo.updateMany({
-          where: {
-            id:        { in: recojos.map(r => Number(r.recojoId)) },
-            tecnicoId: tecnico.id,
-          },
+      for (const sedeId of sedesOrden) {
+        const g = grupos.get(sedeId);
+        const dev = await tx.devolucionTecnico.create({
           data: {
-            estado:     'en_revision',
-            comentario: `Devuelto en devolucion #${dev.id}`,
+            tecnicoId:     tecnico.id,
+            sedeId,
+            estado:        'pendiente',
+            comentario:    comentario || null,
+            registradoPor: String(usuarioId),
+            ...(g.items.length > 0 && {
+              detalles: {
+                create: g.items.map(item => ({
+                  productoId: item.productoId,
+                  cantidad:   item.cantidad,
+                })),
+              },
+            }),
           },
-        });
-      }
-
-      // Marcar ONUs como pendientes de devolucion
-      if (onuIds.length > 0) {
-        const onusADevolver = await tx.onu.findMany({
-          where: { id: { in: onuIds.map(Number) }, tecnicoId: tecnico.id },
-          include: { producto: { select: { nombre: true } } },
+          include: { detalles: true },
         });
 
-        await tx.onu.updateMany({
-          where: { id: { in: onuIds.map(Number) }, tecnicoId: tecnico.id },
-          data:  { tecnicoId: null, cliente: `devolucion_pendiente#${dev.id}` },
-        });
-
-        // BUG 4/5 FIX: Crear recojos con tipoEquipo='ONU' y estado='en_revision'
-        // para que el admin pueda verlos con su codigoPon y nombre de producto.
-        // Estos NO son recojos de retiro de clientes — son ONUs devueltas por el tecnico.
-        for (const onu of onusADevolver) {
-          await tx.recojo.create({
+        // Marcar recojos como "en_revision" y guardar referencia a la devolucion
+        if (g.recojoIds.length > 0) {
+          await tx.recojo.updateMany({
+            where: {
+              id:        { in: g.recojoIds },
+              tecnicoId: tecnico.id,
+            },
             data: {
-              tecnicoId:     tecnico.id,
-              productoId:    onu.productoId,
-              tipoEquipo:    'ONU',
-              codigoPon:     onu.codigoPon,
-              estado:        'en_revision',
-              grupoOrden:    null,
-              registradoPor: String(usuarioId),
-              comentario:    `Devuelto en devolucion #${dev.id}`,
+              estado:     'en_revision',
+              sedeId,
+              comentario: `Devuelto en devolucion #${dev.id}`,
             },
           });
         }
-      }
 
-      return dev;
+        // Marcar ONUs como pendientes de devolucion
+        if (g.onuIds.length > 0) {
+          const onusADevolver = await tx.onu.findMany({
+            where: { id: { in: g.onuIds }, tecnicoId: tecnico.id },
+            include: { producto: { select: { nombre: true } } },
+          });
+
+          await tx.onu.updateMany({
+            where: { id: { in: g.onuIds }, tecnicoId: tecnico.id },
+            data:  { tecnicoId: null, cliente: `devolucion_pendiente#${dev.id}` },
+          });
+
+          // BUG 4/5 FIX: Crear recojos con tipoEquipo='ONU' y estado='en_revision'
+          // para que el admin pueda verlos con su codigoPon y nombre de producto.
+          // Estos NO son recojos de retiro de clientes — son ONUs devueltas por el tecnico.
+          for (const onu of onusADevolver) {
+            await tx.recojo.create({
+              data: {
+                tecnicoId:     tecnico.id,
+                productoId:    onu.productoId,
+                tipoEquipo:    'ONU',
+                codigoPon:     onu.codigoPon,
+                estado:        'en_revision',
+                grupoOrden:    null,
+                sedeId,
+                registradoPor: String(usuarioId),
+                comentario:    `Devuelto en devolucion #${dev.id}`,
+              },
+            });
+          }
+        }
+
+        creadas.push(dev);
+      }
+      return creadas;
     });
 
     res.status(201).json({
       ok:          true,
-      devolucionId: devolucion.id,
+      devolucionId: devoluciones[0].id,
+      devolucionIds: devoluciones.map(d => d.id),
       recojosPendientes: recojos.length,
     });
   } catch (err) { next(err); }
@@ -249,7 +311,7 @@ const listarDevoluciones = async (req, res, next) => {
       where,
       include: {
         tecnico: {
-          include: { usuario: { select: { nombre: true, apellido: true } } },
+          include: { usuario: { select: { nombre: true, apellido: true, sede: { select: { id: true, nombre: true } } } } },
         },
         detalles: {
           include: { producto: { select: { nombre: true, unidad: true } } },
@@ -296,10 +358,13 @@ const listarDevoluciones = async (req, res, next) => {
         fecha:         d.createdAt,
         fechaRevision: d.fechaRevision,
         revisadoPor:   d.revisadoPor,
+        sedeId:        d.sedeId,
         tecnico: {
           id:       d.tecnico.id,
           nombre:   d.tecnico.usuario.nombre,
           apellido: d.tecnico.usuario.apellido,
+          // Sede base del técnico (para la etiqueta "De Juanjuí" cuando la devolución es de otra sede)
+          sedeBase: d.tecnico.usuario.sede ? { id: d.tecnico.usuario.sede.id, nombre: d.tecnico.usuario.sede.nombre } : null,
         },
         detalles: d.detalles.map(det => ({
           id:            det.id,
@@ -345,6 +410,8 @@ const aprobarDevolucion = async (req, res, next) => {
 
     if (!devolucion)
       return res.status(404).json({ error: 'Devolucion no encontrada' });
+    if (req.usuario.rol === 'ADMIN' && devolucion.sedeId !== req.usuario.sedeId)
+      return res.status(403).json({ error: 'Esta devolución es de otra sede' });
     if (devolucion.estado !== 'pendiente')
       return res.status(400).json({ error: 'La devolucion ya fue procesada' });
 
@@ -486,6 +553,8 @@ const rechazarDevolucion = async (req, res, next) => {
     });
     if (!devolucion)
       return res.status(404).json({ error: 'Devolucion no encontrada' });
+    if (req.usuario.rol === 'ADMIN' && devolucion.sedeId !== req.usuario.sedeId)
+      return res.status(403).json({ error: 'Esta devolución es de otra sede' });
     if (devolucion.estado !== 'pendiente')
       return res.status(400).json({ error: 'La devolucion ya fue procesada' });
 
@@ -563,14 +632,14 @@ const revisarRecojo = async (req, res, next) => {
     if (!['en_revision', 'en_mano'].includes(recojo.estado))
       return res.status(400).json({ error: `El recojo ya fue procesado (estado: ${recojo.estado})` });
 
+    // Sede a la que vuelve el equipo: la del recojo; los viejos (sin sede) son de la sede base del técnico
+    const tecnicoRecojo = await prisma.tecnico.findUnique({ where: { id: recojo.tecnicoId }, select: { sedeId: true } });
+    const sedeRecojo = recojo.sedeId ?? tecnicoRecojo?.sedeId ?? null;
+    if (req.usuario.rol === 'ADMIN' && sedeRecojo && sedeRecojo !== req.usuario.sedeId)
+      return res.status(403).json({ error: 'Este equipo es de otra sede' });
+
     await prisma.$transaction(async (tx) => {
-      const tecnico = recojo.productoId
-        ? await tx.tecnico.findUnique({
-            where:  { id: recojo.tecnicoId },
-            select: { sedeId: true },
-          })
-        : null;
-      const sedeId = tecnico?.sedeId;
+      const sedeId = recojo.productoId ? sedeRecojo : undefined;
 
       if (resultado === 'bueno' && recojo.productoId && sedeId) {
         // Sumar al StockSede
@@ -683,7 +752,7 @@ const revisarRecojo = async (req, res, next) => {
       const vieneDeDevolucion = recojo.comentario?.startsWith('Devuelto en devolucion');
       if (recojo.productoId && !vieneDeDevolucion) {
         await tx.asignacionTecnico.updateMany({
-          where: { tecnicoId: recojo.tecnicoId, productoId: recojo.productoId },
+          where: { tecnicoId: recojo.tecnicoId, productoId: recojo.productoId, ...(sedeRecojo && { sedeId: sedeRecojo }) },
           data:  { cantidad: { decrement: 1 } },
         });
       }
@@ -891,6 +960,8 @@ const revisarDetalleDevolucion = async (req, res, next) => {
       include: { devolucion: true },
     });
     if (!detalle) return res.status(404).json({ error: 'Detalle no encontrado' });
+    if (req.usuario.rol === 'ADMIN' && detalle.devolucion.sedeId !== req.usuario.sedeId)
+      return res.status(403).json({ error: 'Esta devolución es de otra sede' });
     if (detalle.estado !== 'en_revision')
       return res.status(400).json({ error: `Este detalle no está pendiente de revisión (estado: ${detalle.estado})` });
 

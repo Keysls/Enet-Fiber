@@ -315,8 +315,11 @@ export default function OrdenesPage() {
     // incluirApoyo: una sede sin conexión propia que apoya a otra también sincroniza
     queryFn:  () => siscadreApi.listarConexiones(usuario.sedeId, { incluirApoyo: 1 }).then(r => r.data),
     enabled:  !!usuario?.sedeId && !esSupervisor(usuario) && !lectura,
+    // la sincronización automática actualiza "Último" sin que nadie toque el botón
+    refetchInterval: 60000,
   });
 
+  const autoSync = siscadreConexiones.find(c => c.auto)?.auto;
   const tieneSiscadre = siscadreConexiones.some(c => c.activo);
   // Último sync = el más reciente entre todas las conexiones (propias y de sedes apoyadas)
   const ultimoSync = siscadreConexiones
@@ -472,6 +475,11 @@ export default function OrdenesPage() {
                   Último: {fmtFechaHora(ultimoSync)}
                 </span>
               )}
+              {autoSync?.activo && (
+                <span style={{ fontSize: 10, color: 'var(--txt-3)' }}>
+                  Automática cada {autoSync.cadaMin} min ({autoSync.desde}:00–{autoSync.hasta}:00)
+                </span>
+              )}
             </div>
           ) : (
             <Btn variant="primary" size="sm" onClick={() => setShowExcel(true)} icon={<Upload size={13} />}>
@@ -581,7 +589,7 @@ export default function OrdenesPage() {
             <option value="">Todos los técnicos</option>
             {tecnicos.map(t => (
               <option key={t.id} value={t.id}>
-                {t.usuario.nombre} {t.usuario.apellido}
+                {t.usuario.nombre} {t.usuario.apellido}{t.visitante && t.sedeBase ? ` · De ${t.sedeBase.nombre}` : ''}
               </option>
             ))}
           </select>

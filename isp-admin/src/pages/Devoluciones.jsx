@@ -581,6 +581,11 @@ export default function DevolucionesPage() {
                     <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--txt)' }}>
                       {dev.tecnico.nombre} {dev.tecnico.apellido}
                     </span>
+                    {dev.tecnico.sedeBase && dev.sedeId && dev.tecnico.sedeBase.id !== dev.sedeId && (
+                      <span style={{ fontSize: 11, fontWeight: 600, color: '#3B9FD4', background: 'rgba(59,159,212,0.1)', border: '1px solid rgba(59,159,212,0.2)', borderRadius: 20, padding: '2px 10px', marginLeft: 8 }}>
+                        De {dev.tecnico.sedeBase.nombre}
+                      </span>
+                    )}
                     <span style={{ fontSize: 12, color: 'var(--txt-3)', marginLeft: 12 }}>{fmtFecha(dev.fecha)}</span>
                     {dev.comentario && (
                       <span style={{ fontSize: 12, color: 'var(--txt-3)', marginLeft: 12, fontStyle: 'italic' }}>

@@ -184,6 +184,9 @@ app.listen(PORT, () => {
 
   // Iniciar limpieza automática
   require('./services/limpieza.service').iniciarLimpieza();
+
+  // Sincronización automática con Siscadre (SISCADRE_AUTO=off la apaga)
+  require('./jobs/siscadreAuto').iniciarSiscadreAuto();
 });
 
 module.exports = app;

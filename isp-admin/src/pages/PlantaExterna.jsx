@@ -248,7 +248,7 @@ function ModalAgregarTecnico({ trabajoId, sedeId, yaAsignados, onClose, onSucces
     queryKey: ['tecnicos-activos'],
     queryFn:  () => tecnicosApi.listar({ activo: true }).then(r => r.data),
   });
-  const tecnicos = (tecnicosData || []).filter(t => !yaAsignados.includes(t.id));
+  const tecnicos = (tecnicosData || []).filter(t => !yaAsignados.includes(t.id) && !t.soloMaterial);
 
   const mut = useMutation({
     mutationFn: () => plantaExternaApi.agregarTecnico(trabajoId, { tecnicoId }),
@@ -268,7 +268,7 @@ function ModalAgregarTecnico({ trabajoId, sedeId, yaAsignados, onClose, onSucces
             style={{ padding: '8px 10px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, color: '#0f172a', outline: 'none' }}>
             <option value="">— Seleccionar técnico —</option>
             {tecnicos.map(t => (
-              <option key={t.id} value={t.id}>{t.usuario.nombre} {t.usuario.apellido}</option>
+              <option key={t.id} value={t.id}>{t.usuario.nombre} {t.usuario.apellido}{t.visitante && t.sedeBase ? ` · De ${t.sedeBase.nombre}` : ''}</option>
             ))}
           </select>
           <div style={{ display: 'flex', gap: 10 }}>
@@ -296,7 +296,7 @@ function ModalCrear({ open, onClose, onSuccess }) {
     queryFn:  () => tecnicosApi.listar({ activo: true }).then(r => r.data),
     enabled:  open,
   });
-  const tecnicos = tecnicosData || [];
+  const tecnicos = (tecnicosData || []).filter(t => !t.soloMaterial);
 
   const mut = useMutation({
     mutationFn: () => plantaExternaApi.crear({ ...form, tecnicoIds }),
@@ -372,7 +372,7 @@ function ModalCrear({ open, onClose, onSuccess }) {
             <select multiple value={tecnicoIds} onChange={e => setTecnicoIds(Array.from(e.target.selectedOptions, o => o.value))}
               style={{ width: '100%', padding: '8px 10px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, outline: 'none', minHeight: 80, boxSizing: 'border-box' }}>
               {tecnicos.map(t => (
-                <option key={t.id} value={t.id}>{t.usuario.nombre} {t.usuario.apellido}</option>
+                <option key={t.id} value={t.id}>{t.usuario.nombre} {t.usuario.apellido}{t.visitante && t.sedeBase ? ` · De ${t.sedeBase.nombre}` : ''}</option>
               ))}
             </select>
             <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>Ctrl+click para seleccionar varios</div>

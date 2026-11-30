@@ -42,7 +42,9 @@ async function netoMetrosTraspaso(db, tecnicoId, { sedeId } = {}) {
 }
 
 // Lo que un técnico puede pasar a otro (lo usan el GET del modal y el POST, para
-// que el tope sea el mismo en los dos). Todo filtrado por la sede del traspaso.
+// que el tope sea el mismo en los dos). Todo filtrado por la sede del traspaso, que es
+// SIEMPRE la sede base de los dos técnicos: el material de otra sede (sede extra) no se
+// traspasa, se devuelve. Lo "sin sede" (consumos y recojos viejos) cuenta como de esa sede.
 async function saldoTraspasable(db, { tecnicoId, sedeId }) {
   const [asignaciones, consumos, recojos, devoluciones, onusFilas, recojosOnu, neto] = await Promise.all([
     db.asignacionTecnico.findMany({
@@ -50,12 +52,12 @@ async function saldoTraspasable(db, { tecnicoId, sedeId }) {
       include: { producto: { select: { id: true, nombre: true, codigo: true, unidad: true, esMedible: true, metrosPorUnidad: true } } },
       orderBy: { fecha: 'desc' },
     }),
-    // Sin filtro de sede a propósito: es el criterio más prudente (el menor de los dos saldos)
-    db.consumoTecnico.groupBy({ by: ['productoId'], where: { tecnicoId }, _sum: { cantidad: true } }),
-    db.recojo.groupBy({ by: ['productoId'], where: { tecnicoId, estado: 'en_mano' }, _count: { _all: true } }),
+    // Lo gastado de ESTA sede: el consumo guarda de qué sede salió el material
+    db.consumoTecnico.groupBy({ by: ['productoId'], where: { tecnicoId, OR: [{ sedeId }, { sedeId: null }] }, _sum: { cantidad: true } }),
+    db.recojo.groupBy({ by: ['productoId'], where: { tecnicoId, estado: 'en_mano', OR: [{ sedeId }, { sedeId: null }] }, _count: { _all: true } }),
     db.devolucionDetalle.groupBy({
       by: ['productoId'],
-      where: { devolucion: { tecnicoId, estado: 'pendiente' } },
+      where: { devolucion: { tecnicoId, estado: 'pendiente', sedeId } },
       _sum: { cantidad: true },
     }),
     db.onu.findMany({

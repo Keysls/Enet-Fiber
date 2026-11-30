@@ -109,7 +109,7 @@ export default function AdminAlmacenDashboard() {
     .slice(0, 6)
     .map(t => ({
       nombre: t.nombre.split(' ')[0],
-      nombreCompleto: t.nombre,
+      nombreCompleto: t.visitante && t.sede_base ? `${t.nombre} · De ${t.sede_base}` : t.nombre,
       items: t.itemsAsignados,
     }));
 

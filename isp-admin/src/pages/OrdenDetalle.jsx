@@ -146,7 +146,9 @@ export default function OrdenDetalle() {
   const puedeCambiarTecnico = ['ADMIN', 'SUPERADMIN', 'SUPERVISOR'].includes(usuario?.rol)
     && ['PENDIENTE_TECNICO', 'ACEPTADA', 'EN_PROCESO'].includes(orden.estado)
     && !esDeGrupo(orden.tipoOrden, 'SOLO_NOC');
-  const tecnicosDestino = (tecnicos || []).filter(t => t.id !== orden.tecnicoId && (!t.sedeId || t.sedeId === orden.sedeId));
+  // Técnicos que pueden atender la sede de esta orden: los de la sede, los de sedes que la apoyan y los que trabajan ahí como sede extra
+  const tecnicosDestino = (tecnicos || []).filter(t => t.id !== orden.tecnicoId && !t.soloMaterial
+    && (!t.sedeId || (t.sedesAtiende || [t.sedeId]).includes(orden.sedeId)));
   const abrirCambio = () => { setDestino(''); setMotivo(''); setShowCambio(true); };
 
   return (
@@ -434,7 +436,7 @@ export default function OrdenDetalle() {
               <option value="">Selecciona…</option>
               {orden.tecnico && <option value="__LIBERAR__">↩ Liberar: que vuelva a estar disponible para cualquier técnico</option>}
               {tecnicosDestino.map(t => (
-                <option key={t.id} value={t.id}>{t.usuario.nombre} {t.usuario.apellido}</option>
+                <option key={t.id} value={t.id}>{t.usuario.nombre} {t.usuario.apellido}{t.sedeId && t.sedeId !== orden.sedeId && t.sedeBase ? ` · De ${t.sedeBase.nombre}` : ''}</option>
               ))}
             </select>
           </div>

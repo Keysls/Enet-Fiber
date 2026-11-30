@@ -300,7 +300,7 @@ function ModalAsignarTecnico({ open, tecnicos, onConfirm, onCancel, conflictosPo
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 13, color: bloqueado ? 'var(--txt-2)' : 'var(--txt)' }}>
-                    {t.usuario.nombre} {t.usuario.apellido}
+                    {t.usuario.nombre} {t.usuario.apellido}{t.visitante && t.sedeBase ? ` · De ${t.sedeBase.nombre}` : ''}
                   </div>
                   {bloqueado
                     ? <div style={{ fontSize: 10, color: '#f87171', marginTop: 1 }}>{conflicto}</div>
@@ -371,7 +371,8 @@ export default function ProgramarPage() {
     queryFn: () => tecnicosApi.listar({ activo: true }).then(r => r.data),
   });
 
-  const tecnicos = tecnicosData || [];
+  // Sin los técnicos que ya no trabajan en esta sede (solo tienen material de ella)
+  const tecnicos = (tecnicosData || []).filter(t => !t.soloMaterial);
   const ordenesYaProgramadas = new Set(visitas.map(v => v.ordenId));
   const todasOrdenes = (ordenesData?.data || []).filter(o =>
     !TIPOS_SOLO_NOC.includes(o.tipoOrden) && !ordenesYaProgramadas.has(o.id)
