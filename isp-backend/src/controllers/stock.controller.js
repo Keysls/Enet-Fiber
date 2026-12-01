@@ -2198,29 +2198,39 @@ const enviarRequerimientoCorreo = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// ── Traspaso de material entre técnicos de la misma sede ─────
+// ── Traspaso de material entre técnicos ─────────────────────
 // Directo (sin aceptación). Reglas de saldo en utils/traspasos.js.
-// El material de otra sede (técnico que trabaja en dos sedes) no se traspasa: se devuelve a su sede de origen
-const msgOtraSedeTraspaso = async (tecnico, miSede, porDefecto) =>
-  (miSede && (await sedesExtraDe(tecnico.id)).includes(miSede))
-    ? 'El material de otra sede no se traspasa entre técnicos: debe devolverse a su sede de origen'
-    : porDefecto;
-
+// Se pasa material de UNA sede S y los dos técnicos deben trabajar en S (base o sede extra).
+// El material sigue siendo de S: el destino lo recibe con sedeId = S y sus devoluciones vuelven a S.
 const nombreTec = (t) => `${t.usuario?.nombre || ''} ${t.usuario?.apellido || ''}`.trim() || 'el técnico';
 
-// GET /api/stock/traspaso-tecnico/disponible/:tecnicoId
+// Sede S del traspaso: el ADMIN siempre la suya (y el origen debe ser visible en su panel);
+// SUPERADMIN / OPERADOR_NOC la eligen (sedeSolicitada) o, si no, la sede base del origen.
+async function resolverSedeTraspaso(req, origen, sedeSolicitada) {
+  if (req.usuario.rol === 'ADMIN') {
+    const miSede = req.usuario.sedeId;
+    if (!miSede || !(await puedeVerTecnico(req.usuario, origen)))
+      throw errorNegocio('Este técnico no es de tu sede ni tiene material de tu sede');
+    return miSede;
+  }
+  const sedeId = sedeSolicitada || origen.usuario?.sedeId;
+  if (!sedeId) throw errorNegocio('El técnico no tiene sede asignada');
+  const sede = await prisma.sede.findUnique({ where: { id: sedeId }, select: { id: true } });
+  if (!sede) throw errorNegocio('Sede no encontrada');
+  return sedeId;
+}
+
+// GET /api/stock/traspaso-tecnico/disponible/:tecnicoId?sedeId=
 const disponibleTraspaso = async (req, res, next) => {
   try {
     const { tecnicoId } = req.params;
     const tecnico = await prisma.tecnico.findUnique({ where: { id: tecnicoId }, include: { usuario: true } });
     if (!tecnico) return res.status(404).json({ error: 'Técnico no encontrado' });
-    const sedeId = tecnico.usuario?.sedeId;
-    if (!sedeId) return res.status(400).json({ error: 'El técnico no tiene sede asignada' });
-    if (req.usuario.rol === 'ADMIN' && sedeId !== req.usuario.sedeId)
-      return res.status(400).json({ error: await msgOtraSedeTraspaso(tecnico, req.usuario.sedeId, 'Este técnico no es de tu sede') });
+    const sedeId = await resolverSedeTraspaso(req, tecnico, req.query.sedeId);
 
-    const saldo = await saldoTraspasable(prisma, { tecnicoId, sedeId });
-    res.json({ ...saldo, tecnico: { id: tecnico.id, nombre: nombreTec(tecnico), sedeId } });
+    const saldo = await saldoTraspasable(prisma, { tecnicoId, sedeId, sedeBaseId: sedeBaseDe(tecnico) });
+    const sede = await prisma.sede.findUnique({ where: { id: sedeId }, select: { id: true, nombre: true } });
+    res.json({ ...saldo, sede, tecnico: { id: tecnico.id, nombre: nombreTec(tecnico), sedeId: sedeBaseDe(tecnico) } });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
@@ -2258,11 +2268,11 @@ const traspasoTecnico = async (req, res, next) => {
     if (!destino.activo || destino.usuario?.activo === false)
       throw errorNegocio('El técnico que recibe está deshabilitado');
 
-    const sedeId = origen.usuario?.sedeId;
-    if (!sedeId || sedeId !== destino.usuario?.sedeId)
-      throw errorNegocio('Solo se puede pasar material entre técnicos de la misma sede');
-    if (req.usuario.rol === 'ADMIN' && sedeId !== req.usuario.sedeId)
-      throw errorNegocio(await msgOtraSedeTraspaso(origen, req.usuario.sedeId, 'Estos técnicos no son de tu sede'));
+    const sedeId = await resolverSedeTraspaso(req, origen, req.body.sedeId || req.body.sede_id);
+    if (!(await tecnicoTrabajaEn(destino, sedeId))) {
+      const sede = await prisma.sede.findUnique({ where: { id: sedeId }, select: { nombre: true } });
+      throw errorNegocio(`${nombreTec(destino)} no trabaja en ${sede?.nombre || 'esa sede'}; solo puede recibir material de las sedes donde trabaja`);
+    }
     for (const t of [origen, destino]) {
       if (t.sedeId && t.sedeId !== t.usuario.sedeId)
         throw errorNegocio(`La sede de ${nombreTec(t)} no está bien registrada; revísala antes de traspasar`);
@@ -2287,7 +2297,7 @@ const traspasoTecnico = async (req, res, next) => {
       }
 
       // 2. Saldo ya con lo confirmado por otros traspasos
-      const saldo = await saldoTraspasable(tx, { tecnicoId: origenId, sedeId });
+      const saldo = await saldoTraspasable(tx, { tecnicoId: origenId, sedeId, sedeBaseId: sedeBaseDe(origen) });
 
       const traspaso = await tx.traspasoTecnico.create({
         data: { sedeId, tecnicoOrigenId: origenId, tecnicoDestinoId: destinoId, registradoPor: req.usuario.id, comentario },

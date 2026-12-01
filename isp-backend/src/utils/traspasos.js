@@ -42,10 +42,12 @@ async function netoMetrosTraspaso(db, tecnicoId, { sedeId } = {}) {
 }
 
 // Lo que un técnico puede pasar a otro (lo usan el GET del modal y el POST, para
-// que el tope sea el mismo en los dos). Todo filtrado por la sede del traspaso, que es
-// SIEMPRE la sede base de los dos técnicos: el material de otra sede (sede extra) no se
-// traspasa, se devuelve. Lo "sin sede" (consumos y recojos viejos) cuenta como de esa sede.
-async function saldoTraspasable(db, { tecnicoId, sedeId }) {
+// que el tope sea el mismo en los dos). Todo filtrado por la sede del traspaso (sedeId): el
+// material de UNA sede, que puede ser la base del técnico o una sede donde trabaja de visita.
+// Lo "sin sede" (consumos y recojos viejos) cuenta como de la sede BASE del técnico (sedeBaseId);
+// si el traspaso es de otra sede, lo "sin sede" no se descuenta.
+async function saldoTraspasable(db, { tecnicoId, sedeId, sedeBaseId = sedeId }) {
+  const sinSede = sedeBaseId === sedeId ? [{ sedeId: null }] : [];
   const [asignaciones, consumos, recojos, devoluciones, onusFilas, recojosOnu, neto] = await Promise.all([
     db.asignacionTecnico.findMany({
       where: { tecnicoId, sedeId },
@@ -53,8 +55,8 @@ async function saldoTraspasable(db, { tecnicoId, sedeId }) {
       orderBy: { fecha: 'desc' },
     }),
     // Lo gastado de ESTA sede: el consumo guarda de qué sede salió el material
-    db.consumoTecnico.groupBy({ by: ['productoId'], where: { tecnicoId, OR: [{ sedeId }, { sedeId: null }] }, _sum: { cantidad: true } }),
-    db.recojo.groupBy({ by: ['productoId'], where: { tecnicoId, estado: 'en_mano', OR: [{ sedeId }, { sedeId: null }] }, _count: { _all: true } }),
+    db.consumoTecnico.groupBy({ by: ['productoId'], where: { tecnicoId, OR: [{ sedeId }, ...sinSede] }, _sum: { cantidad: true } }),
+    db.recojo.groupBy({ by: ['productoId'], where: { tecnicoId, estado: 'en_mano', OR: [{ sedeId }, ...sinSede] }, _count: { _all: true } }),
     db.devolucionDetalle.groupBy({
       by: ['productoId'],
       where: { devolucion: { tecnicoId, estado: 'pendiente', sedeId } },

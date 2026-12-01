@@ -938,6 +938,8 @@ function TrMaterial({ f, onCambio }) {
 
 function ModalTraspaso({ open, onClose, origen, tecnicos }) {
   const qc = useQueryClient();
+  const usuarioAuth = useAuthStore(s => s.usuario);
+  const [sedeSel,    setSedeSel]    = useState('');      // solo SUPERADMIN / NOC: sede del material
   const [destinoId,  setDestinoId]  = useState('');
   const [buscaTec,   setBuscaTec]   = useState('');
   const [onusSel,    setOnusSel]    = useState([]);      // ids de ONUs marcadas
@@ -953,21 +955,32 @@ function ModalTraspaso({ open, onClose, origen, tecnicos }) {
 
   React.useEffect(() => {
     if (open) {
-      setDestinoId(''); setBuscaTec(''); setOnusSel([]); setValores({}); setBuscar(''); setAvisoOnu(null);
+      setSedeSel(''); setDestinoId(''); setBuscaTec(''); setOnusSel([]); setValores({}); setBuscar(''); setAvisoOnu(null);
       setComentario(''); setPaso('editar'); setErrDestino(''); setErrVacio('');
     }
   }, [open, origen?.id]);
 
+  // El traspaso es con material de UNA sede: la del admin; SUPERADMIN/NOC eligen entre la base del
+  // técnico y sus sedes extra. Los destinos son los técnicos activos que trabajan en esa sede.
+  const esAdminSede = usuarioAuth?.rol === 'ADMIN';
+  const sedeBaseOrigen = origen?.usuario?.sede?.id || origen?.sedeBase?.id;
+  const opcionesSede = [
+    ...(origen?.usuario?.sede ? [{ id: origen.usuario.sede.id, nombre: origen.usuario.sede.nombre }] : []),
+    ...(origen?.sedesExtra || []),
+  ];
+  const sedeTr = esAdminSede ? (usuarioAuth?.sede?.id || usuarioAuth?.sedeId) : (sedeSel || sedeBaseOrigen);
+
   const { data, isLoading, error: errorCarga } = useQuery({
-    queryKey: ['traspaso-disponible', origen?.id],
-    queryFn:  () => stockApi.disponibleTraspaso(origen.id).then(r => r.data),
+    queryKey: ['traspaso-disponible', origen?.id, esAdminSede ? null : sedeTr],
+    queryFn:  () => stockApi.disponibleTraspaso(origen.id, esAdminSede ? undefined : sedeTr).then(r => r.data),
     enabled:  open && !!origen?.id,
     staleTime: 0,
   });
 
-  const sedeOrigen = origen?.usuario?.sede?.id;
+  const nombreSedeTr = data?.sede?.nombre || opcionesSede.find(s => s.id === sedeTr)?.nombre || 'esta sede';
   const destinos = (tecnicos || []).filter(t =>
-    t.id !== origen?.id && t.activo && t.usuario?.activo !== false && t.usuario?.sede?.id === sedeOrigen
+    t.id !== origen?.id && t.activo && t.usuario?.activo !== false && !t.soloMaterial &&
+    (t.usuario?.sede?.id === sedeTr || (t.sedesExtra || []).some(s => s.id === sedeTr))
   );
   const destino = destinos.find(t => t.id === destinoId);
   const nombreDe = (t) => `${t?.usuario?.nombre || ''} ${t?.usuario?.apellido || ''}`.trim();
@@ -1006,6 +1019,7 @@ function ModalTraspaso({ open, onClose, origen, tecnicos }) {
     mutationFn: () => stockApi.traspasoTecnico({
       tecnicoOrigenId:  origen.id,
       tecnicoDestinoId: destinoId,
+      ...(esAdminSede ? {} : { sedeId: sedeTr }),
       items: elegidos.map(f => f.tipo === 'METROS'
         ? { productoId: f.productoId, metros: f.n }
         : { productoId: f.productoId, cantidad: f.n }),
@@ -1133,9 +1147,17 @@ function ModalTraspaso({ open, onClose, origen, tecnicos }) {
           <>
             {/* Destino */}
             <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)', background: 'var(--bg)', flexShrink: 0 }}>
+              {!esAdminSede && opcionesSede.length > 1 && (
+                <label style={{ display: 'block', marginBottom: 12, fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', letterSpacing: '0.04em' }}>
+                  MATERIAL DE LA SEDE
+                  <select data-tr-sede value={sedeTr || ''} onChange={e => { setSedeSel(e.target.value); setDestinoId(''); setOnusSel([]); setValores({}); }} style={{ ...campo, marginTop: 6 }}>
+                    {opcionesSede.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                  </select>
+                </label>
+              )}
               <div id="trp-lbl-destino" style={{ fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', letterSpacing: '0.04em', marginBottom: 8 }}>¿QUIÉN RECIBE?</div>
               {destinos.length === 0 ? (
-                <div style={{ fontSize: 13, color: 'var(--txt-3)' }}>No hay otro técnico activo en esta sede para recibir material.</div>
+                <div style={{ fontSize: 13, color: 'var(--txt-3)' }}>No hay otro técnico activo que trabaje en {nombreSedeTr}.</div>
               ) : (
                 <>
                   {muchos && (
@@ -1152,6 +1174,7 @@ function ModalTraspaso({ open, onClose, origen, tecnicos }) {
                             border: `1.5px solid ${sel ? 'var(--accent)' : errDestino ? 'var(--red)' : 'var(--border-2)'}`, background: sel ? 'var(--accent-glow)' : 'var(--bg-card)', color: 'var(--txt)' }}>
                           <Avatar nombre={t.usuario?.nombre} apellido={t.usuario?.apellido} size={28} />
                           <span style={{ fontSize: 13, fontWeight: sel ? 700 : 500, minWidth: 0, wordBreak: 'break-word' }}>{nombreDe(t)}</span>
+                          {t.usuario?.sede?.id !== sedeTr && <Badge color="blue">De {t.usuario?.sede?.nombre || 'otra sede'}</Badge>}
                         </button>
                       );
                     })}
@@ -1883,7 +1906,7 @@ export default function TecnicosPage() {
                 {/* Inventario desglosado inline */}
                 {inventarioAbierto && (
                   <PanelInventario tecnico={t} onClose={() => setTecnicoInventario(null)}
-                    onTraspaso={['ADMIN', 'SUPERADMIN', 'OPERADOR_NOC'].includes(usuario?.rol) && !t.visitante ? () => setTecnicoTraspaso(t) : undefined} />
+                    onTraspaso={['ADMIN', 'SUPERADMIN', 'OPERADOR_NOC'].includes(usuario?.rol) ? () => setTecnicoTraspaso(t) : undefined} />
                 )}
               </React.Fragment>
             );

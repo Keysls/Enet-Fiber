@@ -53,6 +53,9 @@ if (process.env.NODE_ENV !== 'production') {
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
+// ─── API de integración (solo lectura, clave X-API-Key; limitador propio) ───
+app.use('/api/integracion', require('./routes/integracion.routes'));
+
 // ─── Rate limiting global ──────────────────────────────────────
 const limitadorGlobal = rateLimit({
   windowMs: 15 * 60 * 1000,  // 15 minutos
