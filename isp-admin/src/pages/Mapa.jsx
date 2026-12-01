@@ -50,6 +50,27 @@ function useEsMovil() {
   return esMovil;
 }
 
+// ─────────────────────────────────────────────────────────────
+// Filtro rápido (Todo / Solo clientes / Solo técnicos): maneja los mismos
+// estados verClientes / verPuntos / verTecnicos que el panel de Capas.
+// Se recuerda en localStorage (con try/catch por si no está disponible).
+const LS_CAPAS = 'admin_mapa_capas';
+const MODOS_RAPIDOS = [
+  { key: 'todo',     label: 'Todo',          corto: 'Todo',     capas: { clientes: true,  puntos: true,  tecnicos: true  } },
+  { key: 'clientes', label: 'Solo clientes', corto: 'Clientes', capas: { clientes: true,  puntos: false, tecnicos: false } },
+  { key: 'tecnicos', label: 'Solo técnicos', corto: 'Técnicos', capas: { clientes: false, puntos: false, tecnicos: true  } },
+];
+
+function leerCapas() {
+  try {
+    const c = JSON.parse(localStorage.getItem(LS_CAPAS) || 'null');
+    if (c && ['clientes', 'puntos', 'tecnicos'].every(k => typeof c[k] === 'boolean')) return c;
+  } catch { /* sin almacenamiento */ }
+  return { clientes: true, puntos: true, tecnicos: true };
+}
+
+const pluralMapa = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const rad = Math.PI / 180;
@@ -147,17 +168,20 @@ function iconoCluster(cluster) {
   });
 }
 
-function AutoCentrar({ coords, activo }) {
+function AutoCentrar({ coords, activo, clave }) {
   const map = useMap();
+  const coordsRef = React.useRef(coords);
+  coordsRef.current = coords;
   React.useEffect(() => {
-    if (!activo || coords.length === 0) return;
-    const lats = coords.map(c => c[0]);
-    const lngs = coords.map(c => c[1]);
+    const c = coordsRef.current;
+    if (!activo || c.length === 0) return;
+    const lats = c.map(x => x[0]);
+    const lngs = c.map(x => x[1]);
     map.fitBounds(
       [[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]],
       { padding: [50, 50], maxZoom: 16 }
     );
-  }, [coords, map, activo]);
+  }, [clave, map, activo]);
   return null;
 }
 
@@ -227,9 +251,26 @@ export default function MapaPage() {
   const [estadoFiltro,   setEstadoFiltro]   = useState('');
   const [servicioFiltro, setServicioFiltro] = useState('');
   const [search,         setSearch]         = useState('');
-  const [verClientes,    setVerClientes]    = useState(true);
-  const [verPuntos,      setVerPuntos]      = useState(true);
-  const [verTecnicos,    setVerTecnicos]    = useState(true);
+  const [capasIni]                         = useState(leerCapas);
+  const [verClientes,    setVerClientes]    = useState(capasIni.clientes);
+  const [verPuntos,      setVerPuntos]      = useState(capasIni.puntos);
+  const [verTecnicos,    setVerTecnicos]    = useState(capasIni.tecnicos);
+
+  // Qué botón del filtro rápido está activo (null si las capas son una combinación a medida)
+  const modoRapido = MODOS_RAPIDOS.find(m =>
+    m.capas.clientes === verClientes && m.capas.puntos === verPuntos && m.capas.tecnicos === verTecnicos
+  )?.key || null;
+  const elegirModoRapido = (m) => {
+    setVerClientes(m.capas.clientes);
+    setVerPuntos(m.capas.puntos);
+    setVerTecnicos(m.capas.tecnicos);
+  };
+  // Recordar la elección (venga del filtro rápido o del panel de Capas)
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_CAPAS, JSON.stringify({ clientes: verClientes, puntos: verPuntos, tecnicos: verTecnicos }));
+    } catch { /* sin almacenamiento */ }
+  }, [verClientes, verPuntos, verTecnicos]);
 
   const { data: dataTecnicos } = useQuery({
     queryKey: ['tecnicos-ubicaciones'],
@@ -238,7 +279,7 @@ export default function MapaPage() {
     staleTime: 0,
   });
 
-  const tecnicosUbicacion = (dataTecnicos || []).filter(t => t.ultimaLat && t.ultimaLng);
+  const tecnicosUbicacion = (dataTecnicos || []).filter(t => t.ultimaLat != null && t.ultimaLng != null);
 
   const [modoAgregar, setModoAgregar] = useState(false);
   const [modalForm,   setModalForm]   = useState(null);
@@ -338,8 +379,15 @@ export default function MapaPage() {
     const c = [];
     if (verClientes) clientes.forEach(p => c.push([p.latitud, p.longitud]));
     if (verPuntos)   puntos.forEach(p => c.push([p.latitud, p.longitud]));
+    // Solo técnicos: encuadrar a los técnicos
+    if (verTecnicos && !verClientes && !verPuntos) {
+      tecnicosUbicacion.forEach(t => c.push([t.ultimaLat, t.ultimaLng]));
+    }
     return c;
-  }, [clientes, puntos, verClientes, verPuntos]);
+  }, [clientes, puntos, tecnicosUbicacion, verClientes, verPuntos, verTecnicos]);
+  // Solo se vuelve a encuadrar cuando cambian las capas o la cantidad de puntos
+  // (no en cada refresco de la ubicación de los técnicos)
+  const claveCentrado = `${verClientes}${verPuntos}${verTecnicos}|${clientes.length}|${puntos.length}|${tecnicosUbicacion.length}`;
 
   const centroDefault = [-8.0859, -78.9610];
   const isLoading = loadClientes || loadPuntos;
@@ -436,7 +484,7 @@ export default function MapaPage() {
       <div style={{ position: 'absolute', inset: 0, cursor: modoAgregar ? 'crosshair' : 'grab' }}>
         <MapContainer center={centroDefault} zoom={13} zoomControl={false} style={{ height: '100%', width: '100%' }}>
           <TileLayer attribution='&copy; OpenStreetMap' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
-          <AutoCentrar coords={coordsCentrado} activo={centrar}/>
+          <AutoCentrar coords={coordsCentrado} activo={centrar} clave={claveCentrado}/>
           <CapturarClick activo={modoAgregar} onPick={handlePickEnMapa}/>
 
           {consultaPunto && (
@@ -529,16 +577,17 @@ export default function MapaPage() {
           })}
 
           {verTecnicos && tecnicosUbicacion.map(t => {
-              const minutosDesdeUltima = (Date.now() - new Date(t.ultimaUbicacionAt).getTime()) / 60000;
-              const activo = minutosDesdeUltima < 5;
-              const iniciales = `${t.usuario.nombre?.[0] || ''}${t.usuario.apellido?.[0] || ''}`.toUpperCase();
+              const tsUltima = t.ultimaUbicacionAt ? new Date(t.ultimaUbicacionAt).getTime() : NaN;
+              const minutosDesdeUltima = Number.isFinite(tsUltima) ? (Date.now() - tsUltima) / 60000 : null;
+              const activo = minutosDesdeUltima !== null && minutosDesdeUltima < 5;
+              const iniciales = `${t.usuario?.nombre?.[0] || ''}${t.usuario?.apellido?.[0] || ''}`.toUpperCase() || 'T';
 
               return (
                 <Marker key={`t-${t.id}`} position={[t.ultimaLat, t.ultimaLng]} icon={iconoTecnico(activo, iniciales)}>
                   <Popup>
                   <div style={{ minWidth: 170 }}>
                     <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
-                      👷 {t.usuario.nombre} {t.usuario.apellido}
+                      👷 {t.usuario?.nombre} {t.usuario?.apellido}
                     </div>
                     {t.visitante && t.sedeBase && (
                       <div style={{ fontSize: 11, color: '#3B9FD4', fontWeight: 600, marginBottom: 4 }}>De {t.sedeBase.nombre}</div>
@@ -547,9 +596,9 @@ export default function MapaPage() {
                       {activo ? '● En línea' : '○ Sin señal reciente'}
                     </div>
                     <div style={{ fontSize: 11, color: '#666' }}>
-                      Últ. actualización: {Math.round(minutosDesdeUltima)} min
+                      Últ. actualización: {minutosDesdeUltima === null ? 'sin datos' : `${Math.round(minutosDesdeUltima)} min`}
                     </div>
-                    {t.usuario.telefono && (
+                    {t.usuario?.telefono && (
                       <div style={{ marginTop: 6 }}>
                         <a href={`tel:${t.usuario.telefono}`} style={{ fontSize: 11, color: '#3b9fd4', fontWeight: 700 }}>
                           📞 Llamar
@@ -645,6 +694,42 @@ export default function MapaPage() {
               </button>
             </div>
           </PanelFlotante>
+        )}
+      </div>
+
+      {/* ── Filtro rápido: Todo / Solo clientes / Solo técnicos (maneja las mismas capas del panel Capas) ── */}
+      <div style={{
+        position: 'absolute', top: 60, left: 12, zIndex: 500,
+        maxWidth: 'calc(100% - 76px)', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start',
+      }}>
+        <div role="group" aria-label="Filtro rápido del mapa"
+          style={{ ...cajaFlotante, display: 'flex', overflow: 'hidden', maxWidth: '100%' }}>
+          {MODOS_RAPIDOS.map((m, i) => {
+            const activo = modoRapido === m.key;
+            return (
+              <button key={m.key} type="button" onClick={() => elegirModoRapido(m)}
+                aria-pressed={activo}
+                style={{
+                  minHeight: 40, minWidth: 44, padding: esMovil ? '0 10px' : '0 16px',
+                  border: 'none', borderLeft: i ? '1px solid var(--border)' : 'none',
+                  cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
+                  background: activo ? 'var(--accent)' : 'transparent',
+                  color: activo ? '#fff' : 'var(--txt-2)',
+                }}>
+                {esMovil ? m.corto : m.label}
+              </button>
+            );
+          })}
+        </div>
+        {modoRapido === 'tecnicos' && (
+          <div style={{ ...cajaFlotante, padding: '6px 12px', fontSize: 12, fontWeight: 700, color: 'var(--txt-2)' }}>
+            {pluralMapa(tecnicosUbicacion.length, 'técnico', 'técnicos')} en el mapa
+          </div>
+        )}
+        {modoRapido === 'clientes' && (
+          <div style={{ ...cajaFlotante, padding: '6px 12px', fontSize: 12, fontWeight: 700, color: 'var(--txt-2)' }}>
+            {pluralMapa(clientes.length, 'cliente', 'clientes')}
+          </div>
         )}
       </div>
 

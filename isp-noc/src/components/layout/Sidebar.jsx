@@ -4,7 +4,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import {
   Activity, ClipboardList, Users, GitBranch,
   MapPin, Wifi, Contact, LayoutDashboard,
-  Package, BookOpen, BarChart2, LogOut, Shield, Settings, ScanSearch,
+  Package, BookOpen, BarChart2, LogOut, Shield, Settings, ScanSearch, Map,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
 import api from '../../services/api';
@@ -180,6 +180,7 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
     { to: '/pendientes',      label: 'Pendientes WAN',  icon: ClipboardList },
     { to: '/seguimiento',     label: 'Seguimiento',     icon: GitBranch     },
     { to: '/clientes',        label: 'Clientes',        icon: Contact       },
+    { to: '/mapa',            label: 'Mapa',            icon: Map           },
     { to: '/onus-pendientes', label: 'ONUs Pendientes', icon: Wifi          },
   ];
 

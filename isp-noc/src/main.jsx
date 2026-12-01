@@ -18,6 +18,7 @@ import Clientes            from './pages/Clientes';
 import ClienteDetalle      from './pages/ClienteDetalle';
 import LogsPage            from './pages/Logs';
 import ConfigTiposOrden    from './pages/ConfigTiposOrden';
+import MapaPage            from './pages/Mapa';
 // ── Almacén ──────────────────────────────────────────────────
 import AlmacenDashboard    from './pages/almacen/AlmacenDashboard';
 import AlmacenInventario   from './pages/almacen/AlmacenInventario';
@@ -58,6 +59,7 @@ function App() {
                 <Route path="/seguimiento"        element={<SeguimientoPage />} />
                 <Route path="/seguimiento/:id"    element={<OrdenDetallePage />}/>
                 <Route path="/onus-pendientes"    element={<OnusPendientesPage />} />
+                <Route path="/mapa"               element={<MapaPage />}        />
                 <Route path="/clientes"           element={<Clientes />}        />
                 <Route path="/clientes/:numero"   element={<ClienteDetalle />}  />
 

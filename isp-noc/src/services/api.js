@@ -122,6 +122,7 @@ export const ordenesApi = {
 
 export const tecnicosApi = {
   listar: (params) => api.get('/tecnicos', { params }),
+  ubicaciones: (params) => api.get('/tecnicos/ubicaciones', { params }),
 };
 
 export const usuariosApi = {
@@ -170,7 +171,13 @@ export const instalacionesApi = {
 export const contratosApi = {
   listar:    (params)         => api.get('/contratos', { params }),
   obtener:   (numero, params) => api.get(`/contratos/${numero}`, { params }),
+  mapa:      (params)         => api.get('/contratos/mapa', { params }),
   guardarWan: (numero, data, sedeId)  => api.patch(`/contratos/${numero}/wan`, data, { params: sedeId ? { sedeId } : {} }),
+};
+
+// Puntos de red NAP/CTO — el NOC solo los consulta (mapa)
+export const puntosRedApi = {
+  listar: (params) => api.get('/puntos-red', { params }),
 };
 
 export const notificacionesApi = {

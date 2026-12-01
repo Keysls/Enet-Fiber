@@ -4,7 +4,7 @@ const { authMiddleware, requireRol } = require('../middleware/auth.middleware');
 
 router.use(authMiddleware);
 
-router.get('/ubicaciones', requireRol('SUPERADMIN', 'ADMIN', 'SECRETARIA', 'SUPERVISOR', 'GERENTE'), ctrl.obtenerUbicaciones);
+router.get('/ubicaciones', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC', 'SECRETARIA', 'SUPERVISOR', 'GERENTE'), ctrl.obtenerUbicaciones);
 router.patch('/mi-ubicacion', requireRol('TECNICO'), ctrl.reportarUbicacion);
 
 router.get('/',    requireRol('SUPERADMIN', 'ADMIN', 'SECRETARIA', 'SUPERVISOR', 'GERENTE', 'OPERADOR_NOC'), ctrl.listar);
