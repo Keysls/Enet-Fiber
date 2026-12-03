@@ -143,7 +143,7 @@ export function Guirnalda({ escala = 1, style }) {
   return (
     <div aria-hidden="true" style={{
       width: '100%', height: Math.round(84 * escala), pointerEvents: 'none',
-      backgroundImage: `url(${imgGuirnalda})`, backgroundRepeat: 'repeat-x', backgroundSize: 'auto 100%', backgroundPosition: 'left top',
+      backgroundImage: `url(${JSON.stringify(imgGuirnalda)})`, backgroundRepeat: 'repeat-x', backgroundSize: 'auto 100%', backgroundPosition: 'left top',
       ...style }} />
   );
 }
@@ -253,16 +253,16 @@ export function Nieve({ max = 110, ligera = false, fondoOscuro = false }) {
 // Sutil: guirnalda arriba y dos árboles abajo sobre el fondo claro. Festivo/Máximo: fondo burdeos limpio con letrero dorado,
 // un árbol decorado abajo a la izquierda, renos abajo a la derecha, dos bolas discretas, pocos destellos y nieve.
 const CSS_LOGIN = `
-@font-face{font-family:'Great Vibes';src:url(${fuenteScript}) format('truetype');font-display:swap}
-@font-face{font-family:'Lobster';src:url(${fuenteLetrero}) format('truetype');font-display:swap}
-.nv-gl{position:fixed;top:0;left:0;width:100%;height:48px;z-index:0;pointer-events:none;background:url(${imgGuirnalda}) repeat-x left top/auto 100%}
+@font-face{font-family:'Great Vibes';src:url(${JSON.stringify(fuenteScript)}) format('truetype');font-display:swap}
+@font-face{font-family:'Lobster';src:url(${JSON.stringify(fuenteLetrero)}) format('truetype');font-display:swap}
+.nv-gl{position:fixed;top:0;left:0;width:100%;height:48px;z-index:0;pointer-events:none;background:url(${JSON.stringify(imgGuirnalda)}) repeat-x left top/auto 100%}
 .nv-arbol{position:fixed;bottom:-4px;width:clamp(120px,12vw,180px);height:auto;pointer-events:none;z-index:0;filter:drop-shadow(0 8px 10px rgba(30,58,138,.16))}
 .nv-arbol-i{left:2vw}.nv-arbol-d{right:2vw}
 .nv-letrero{margin:44px 0 46px;text-align:center;pointer-events:none;font-family:'Great Vibes',cursive;font-size:clamp(34px,4.2vw,52px);line-height:1.1;color:#C81E33;text-shadow:0 1px 0 #fff,0 2px 0 rgba(233,181,47,.9),0 6px 14px rgba(200,30,51,.25)}
 @media (max-width:640px){.nv-gl{height:32px}.nv-arbol{width:78px;bottom:-3px}.nv-arbol-i{left:4px}.nv-arbol-d{right:4px}.nv-letrero{margin:36px 0 42px;font-size:32px;white-space:nowrap}}
 
 /* ── Festivo / Máximo: burdeos ── */
-.nv-login{background-color:#5A0F1E !important;background-image:radial-gradient(ellipse at 50% 18%,rgba(190,40,70,.55) 0%,rgba(90,15,30,0) 62%),radial-gradient(ellipse at 50% 120%,rgba(20,0,6,.55) 0%,rgba(20,0,6,0) 60%),url(${imgPatron}) !important;background-size:auto,auto,220px !important}
+.nv-login{background-color:#5A0F1E !important;background-image:radial-gradient(ellipse at 50% 18%,rgba(190,40,70,.55) 0%,rgba(90,15,30,0) 62%),radial-gradient(ellipse at 50% 120%,rgba(20,0,6,.55) 0%,rgba(20,0,6,0) 60%),url(${JSON.stringify(imgPatron)}) !important;background-size:auto,auto,220px !important}
 .nv-login .nv-login-marca h1{color:#fff !important;text-shadow:0 2px 10px rgba(0,0,0,.35)}
 .nv-login .nv-login-marca p{color:#F5C84C !important}
 .nv-login-pie{color:rgba(255,255,255,.65) !important}
@@ -312,13 +312,13 @@ export function LetreroNavidad() {
 // Cabecera burdeos con el mensaje de la empresa (el que se configura en el NOC), luego la pregunta y los dos botones.
 // No se cierra con Escape ni al hacer clic fuera: hay que elegir (así queda una respuesta guardada).
 const CSS_PREGUNTA = `
-@font-face{font-family:'Great Vibes';src:url(${fuenteScript}) format('truetype');font-display:swap}
-@font-face{font-family:'Lobster';src:url(${fuenteLetrero}) format('truetype');font-display:swap}
-@font-face{font-family:'Nunito';font-weight:600;src:url(${fuenteCita}) format('truetype');font-display:swap}
-@font-face{font-family:'Dancing Script';font-weight:700;src:url(${fuenteFirma}) format('truetype');font-display:swap}
+@font-face{font-family:'Great Vibes';src:url(${JSON.stringify(fuenteScript)}) format('truetype');font-display:swap}
+@font-face{font-family:'Lobster';src:url(${JSON.stringify(fuenteLetrero)}) format('truetype');font-display:swap}
+@font-face{font-family:'Nunito';font-weight:600;src:url(${JSON.stringify(fuenteCita)}) format('truetype');font-display:swap}
+@font-face{font-family:'Dancing Script';font-weight:700;src:url(${JSON.stringify(fuenteFirma)}) format('truetype');font-display:swap}
 .nv-preg-fondo{position:fixed;inset:0;z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(40,6,14,.66);animation:nv-pop .25s ease-out}
 .nv-preg{position:relative;width:100%;max-width:460px;max-height:calc(100dvh - 24px);overflow:auto;border-radius:22px;background:#fff;box-shadow:0 28px 80px rgba(0,0,0,.5);text-align:center}
-.nv-preg-cab{position:relative;overflow:hidden;padding:18px 20px 22px;color:#fff;background:radial-gradient(ellipse at 50% 0%,rgba(200,50,80,.6),rgba(90,15,30,0) 70%),#5A0F1E url(${imgPatron});background-size:auto,220px}
+.nv-preg-cab{position:relative;overflow:hidden;padding:18px 20px 22px;color:#fff;background:radial-gradient(ellipse at 50% 0%,rgba(200,50,80,.6),rgba(90,15,30,0) 70%),#5A0F1E url(${JSON.stringify(imgPatron)});background-size:auto,220px}
 .nv-preg-cab h2{margin:0;font-family:'Lobster','Great Vibes',cursive;font-size:clamp(30px,8vw,40px);font-weight:400;line-height:1.1;color:transparent;background:linear-gradient(180deg,#FFF3B0 0%,#F8D257 45%,#D99A1E 100%);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 2px 0 #4A0A17) drop-shadow(0 4px 8px rgba(0,0,0,.4))}
 .nv-preg-chisp{position:absolute;color:#FACC15;text-shadow:0 0 6px rgba(250,204,21,.9);animation:nv-titila 2.8s ease-in-out infinite;pointer-events:none}
 .nv-preg-papel{position:relative;margin:16px 20px 0;padding:18px 34px 20px;border-radius:14px;background:linear-gradient(180deg,#FFFBF1,#FFF3DC);border:1px solid #E6C77A;box-shadow:0 4px 14px rgba(150,100,20,.14), inset 0 0 0 3px rgba(255,255,255,.7)}
