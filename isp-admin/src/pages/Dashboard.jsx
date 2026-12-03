@@ -7,6 +7,7 @@ import { ordenesApi, tecnicosApi } from '../services/api';
 import { Card, EstadoBadge, Spinner, Avatar } from '../components/ui';
 import { fmtFecha, fmtMinutos, TIPO_COLOR } from '../utils/helpers';
 import { useTiposOrden } from '../hooks/useTiposOrden';
+import { TarjetaNavidad } from '../components/Navidad';
 
 function StatCard({ icon: Icon, label, value, color, sub, onClick }) {
   return (
@@ -92,6 +93,8 @@ export default function Dashboard() {
       `}</style>
 
       <div className="dash-padding animate-fade">
+
+        <TarjetaNavidad />
 
         {/* 4 tarjetas */}
         <div className="dash-grid-stats">

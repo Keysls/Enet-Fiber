@@ -645,6 +645,35 @@ model OnuMovimiento {
   @@map("onu_movimientos")
 }
 
+// Reglas de formato del código PON por modelo/marca (prisma/sql/20261202_onu_reglas_codigo.sql). Editable por SUPERADMIN en el NOC.
+// Los modelos (productos) vinculados van en onu_regla_productos, sin tocar productos ni onus.
+model OnuReglaCodigo {
+  id             Int      @id @default(autoincrement())
+  nombre         String   @db.VarChar(60)
+  prefijo        String   @default("") @db.VarChar(8)
+  largoTotal     Int      @map("largo_total") @db.SmallInt
+  caracteres     String   @default("HEX") @db.VarChar(10)
+  ejemplo        String   @db.VarChar(32)
+  convertirHex16 Boolean  @default(false) @map("convertir_hex16")
+  activo         Boolean  @default(true)
+  creadoPor      String?  @map("creado_por")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+  productos      OnuReglaProducto[]
+
+  @@unique([prefijo, largoTotal])
+  @@map("onu_reglas_codigo")
+}
+
+model OnuReglaProducto {
+  reglaId    Int            @map("regla_id")
+  productoId Int            @map("producto_id")
+  regla      OnuReglaCodigo @relation(fields: [reglaId], references: [id], onDelete: Cascade)
+
+  @@id([reglaId, productoId])
+  @@map("onu_regla_productos")
+}
+
 // Traspasos entre técnicos (prisma/sql/20261118_traspasos_tecnicos.sql). Sin relaciones a técnicos/productos a propósito.
 model TraspasoTecnico {
   id               Int                      @id @default(autoincrement())
@@ -1036,4 +1065,14 @@ model PasswordResetToken {
   createdAt DateTime @default(now())
 
   @@map("password_reset_tokens")
+}
+
+// ── Configuración general clave → JSON (modo navideño, etc.) ───
+model ConfigSistema {
+  clave          String   @id @db.VarChar(60)
+  valor          Json
+  actualizadoPor String?  @map("actualizado_por")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(3)
+
+  @@map("config_sistema")
 }

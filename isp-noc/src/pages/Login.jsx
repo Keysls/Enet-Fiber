@@ -1,11 +1,29 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Loader2, Shield } from 'lucide-react';
 import { useAuthStore } from '../store/auth.store';
+import { useNavidadClase, useNavidad } from '../hooks/useNavidad';
+import { AdornoLogo, Nieve, DecoracionLogin, LetreroNavidad, Segura } from '../components/Navidad';
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const { login, login2FA, guardarPasswordTemp, loading, requiere2FA } = useAuthStore();
+  const navidad = useNavidadClase();
+  const { intensidad } = useNavidad();
+  const burdeos = navidad && intensidad !== 'sutil';
+  // Con el modo navideño el login nunca hace scroll: el contenido se reduce para caber en el alto de la ventana
+  const contRef = useRef(null);
+  const [esc, setEsc] = useState(1);
+  useLayoutEffect(() => {
+    const el = contRef.current;
+    if (!navidad || !el) { setEsc(1); return undefined; }
+    const medir = () => setEsc(Math.min(1, Math.max(0.45, (window.innerHeight - 16) / el.offsetHeight)));
+    medir();
+    window.addEventListener('resize', medir);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(medir) : null;
+    if (ro) ro.observe(el);
+    return () => { window.removeEventListener('resize', medir); if (ro) ro.disconnect(); };
+  }, [navidad]);
 
   const [email,      setEmail]      = useState('');
   const [password,   setPassword]   = useState('');
@@ -40,31 +58,37 @@ export default function LoginPage() {
   };
 
   return (
-    <div style={{
+    <div className={burdeos ? 'nv-login' : undefined} style={{
       minHeight: '100vh', background: '#F4F8FC',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       padding: 20, fontFamily: 'Inter, sans-serif',
+      ...(navidad && { height: '100dvh', minHeight: 0, overflow: 'hidden', boxSizing: 'border-box' }),
     }}>
-      <div style={{ width: '100%', maxWidth: 380 }}>
+      <Segura>{navidad && <><DecoracionLogin /><Nieve fondoOscuro={burdeos} max={burdeos ? 40 : 110} /></>}</Segura>
+      <div ref={contRef} style={{ width: '100%', maxWidth: 380, position: 'relative', zIndex: 1, ...(navidad && { transform: `scale(${esc})`, transformOrigin: 'center center' }) }}>
 
+        <Segura>{navidad && <LetreroNavidad />}</Segura>
         {/* Logo */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 32 }}>
-          <div style={{
-            width: 56, height: 56, borderRadius: 16, marginBottom: 14,
-            background: '#fff', border: '1px solid #C8DAEA',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 4px 12px rgba(30,58,138,0.1)',
-          }}>
-            <img src="/logo-e.png" alt="Enet"
-              style={{ width: 40, height: 40, objectFit: 'contain' }}
-              onError={e => { e.target.style.display='none'; e.target.parentNode.innerHTML='<span style="font-size:24px;font-weight:900;color:#1E3A8A">E</span>'; }}/>
+        <div className="nv-login-marca" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 32 }}>
+          <div style={{ position: 'relative', isolation: 'isolate' }}>
+            <div style={{
+              width: 56, height: 56, borderRadius: 16, marginBottom: 14,
+              background: '#fff', border: '1px solid #C8DAEA',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              boxShadow: '0 4px 12px rgba(30,58,138,0.1)',
+            }}>
+              <img src="/logo-e.png" alt="Enet"
+                style={{ width: 40, height: 40, objectFit: 'contain' }}
+                onError={e => { e.target.style.display='none'; e.target.parentNode.innerHTML='<span style="font-size:24px;font-weight:900;color:#1E3A8A">E</span>'; }}/>
+            </div>
+            <Segura><AdornoLogo size={56} /></Segura>
           </div>
           <h1 style={{ fontSize: 20, fontWeight: 800, color: '#0D1B2A', margin: 0 }}>Enet Fiber Perú</h1>
           <p style={{ fontSize: 12, color: '#5A7A9A', marginTop: 4 }}>Panel NOC</p>
         </div>
 
         {/* Card */}
-        <div style={{
+        <div className="nv-acebo" style={{
           background: '#FFFFFF', borderRadius: 20,
           border: '1px solid #E2ECF4', padding: 28,
           boxShadow: '0 8px 32px rgba(30,58,138,0.08)',
@@ -157,7 +181,7 @@ export default function LoginPage() {
           )}
         </div>
 
-        <p style={{ textAlign: 'center', fontSize: 11, color: '#8AAABB', marginTop: 20 }}>
+        <p className="nv-login-pie" style={{ textAlign: 'center', fontSize: 11, color: '#8AAABB', marginTop: 20 }}>
           EnetFiber Perú · Panel NOC
         </p>
       </div>

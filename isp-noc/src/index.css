@@ -81,3 +81,90 @@ input, select, textarea { font-family: inherit; }
 .animate-slide { animation: slideIn .2s ease both; }
 
 .spin { animation: spin 1s linear infinite; }
+
+/* ── Modo navideño: todo cuelga de la clase html.navidad; apagado = sin efecto ── */
+html.navidad .app-topbar::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, #DC2626, #16A34A 50%, #DC2626);
+}
+html.navidad .nav-activo {
+  box-shadow: inset 3px 0 0 #DC2626, 0 4px 10px rgba(22,163,74,0.28) !important;
+}
+
+/* ── Modo navideño: interacciones (hover, clic, selección). Solo con html.navidad ── */
+html.navidad button[data-variant="primary"]:not(:disabled) { position: relative; }
+html.navidad button[data-variant="primary"]:not(:disabled):hover {
+  box-shadow: 0 0 0 1px rgba(250,204,21,0.6), 0 5px 16px rgba(245,158,11,0.38) !important;
+  filter: brightness(1.07);
+}
+html.navidad button[data-variant="primary"]:not(:disabled):hover::after {
+  content: '\2744'; position: absolute; top: -8px; right: -6px; font-size: 13px; line-height: 1;
+  color: #fff; text-shadow: 0 0 3px #3B82F6, 0 0 6px #93C5FD; pointer-events: none;
+}
+html.navidad button:focus-visible, html.navidad a:focus-visible, html.navidad [role="tab"]:focus-visible {
+  outline: 2px solid #DC2626; outline-offset: 2px;
+}
+/* menú lateral: bastón de caramelo en el ítem activo y verde al pasar el mouse */
+html.navidad .nav-activo { position: relative; }
+html.navidad .nav-activo::before {
+  content: ''; position: absolute; left: 0; top: 7px; bottom: 7px; width: 4px; border-radius: 2px; pointer-events: none;
+  background: repeating-linear-gradient(135deg, #DC2626 0 4px, #fff 4px 8px);
+}
+html.navidad aside nav a:not(.nav-activo):hover { box-shadow: inset 3px 0 0 #16A34A !important; }
+/* pestañas y filtros segmentados seleccionados */
+html.navidad [role="tab"][aria-selected="true"], html.navidad button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px 0 #DC2626 !important; position: relative;
+}
+html.navidad [role="tab"][aria-selected="true"]::after, html.navidad button[aria-pressed="true"]::after {
+  content: ''; position: absolute; left: 50%; bottom: -3px; width: 5px; height: 5px; margin-left: -2.5px;
+  border-radius: 50%; background: #FACC15; box-shadow: 0 0 4px rgba(250,204,21,0.9); pointer-events: none;
+}
+html.navidad input[type="checkbox"], html.navidad input[type="radio"], html.navidad input[type="range"] { accent-color: #16A34A !important; }
+/* destello al hacer clic: lo crea useNavidadClase y se borra solo */
+.nv-chispa {
+  position: fixed; z-index: 2000; pointer-events: none; font-size: 12px; line-height: 1; margin: -6px 0 0 -6px;
+  color: #FACC15; text-shadow: 0 0 4px rgba(245,158,11,0.9);
+  animation: nv-chispa .55s ease-out forwards;
+}
+.nv-chispa.nv-copo { color: #fff; text-shadow: 0 0 3px #3B82F6, 0 0 6px #93C5FD; }
+@keyframes nv-chispa {
+  from { opacity: 1; transform: translate(0, 0) scale(1) rotate(0); }
+  to   { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.5) rotate(120deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.navidad button[data-variant="primary"]:not(:disabled):hover::after { display: none; }
+  .nv-chispa { display: none; }
+}
+
+/* ── Modo navideño: más ambiente (festivo = casi todo, máximo = todo) ── */
+html.nv-festivo .nv-card { position: relative; }
+html.nv-festivo .nv-card::before {
+  content: ''; position: absolute; top: -7px; left: 12px; right: 12px; height: 14px; pointer-events: none; z-index: 1;
+  background: url(./assets/navidad/nieve-borde.svg) repeat-x left top / 60px 14px;
+}
+html.nv-festivo main { background-image: url(./assets/navidad/copos-fondo.svg) !important; background-repeat: repeat !important; }
+.nv-estela {
+  position: fixed; z-index: 2000; pointer-events: none; margin: -4px 0 0 -4px; color: #FACC15;
+  text-shadow: 0 0 5px rgba(250,204,21,0.9); animation: nv-estela .65s ease-out forwards;
+}
+@keyframes nv-estela { from { opacity: .95; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(10px) scale(.4); } }
+@media (prefers-reduced-motion: reduce) { .nv-estela { display: none; } }
+
+/* ── Modo Grinch (el usuario respondió "No…" a ¿Te gusta la Navidad?): todo bajo html.nv-grinch ── */
+html.nv-grinch .nv-gorro { filter: hue-rotate(95deg) saturate(1.1); }
+html.nv-grinch .nv-arbol-menu img { filter: grayscale(.6) brightness(.72) hue-rotate(40deg); }
+html.nv-grinch .nv-luz { display: none; }
+html.nv-grinch .nv-campana { filter: grayscale(1) brightness(.75); }
+html.nv-grinch .nv-cuenta { color: #365314; background: linear-gradient(90deg, rgba(132,204,22,.14), rgba(77,124,15,.14)); border-color: rgba(77,124,15,.35); }
+html.nv-grinch .app-topbar::before { background: linear-gradient(90deg, #4D7C0F, #84CC16 50%, #4D7C0F); }
+html.nv-grinch .nav-activo { box-shadow: inset 3px 0 0 #4D7C0F, 0 4px 10px rgba(77,124,15,.3) !important; }
+html.nv-grinch .nav-activo::before { background: repeating-linear-gradient(135deg, #84CC16 0 4px, #1F2937 4px 8px); }
+html.nv-grinch aside nav a:not(.nav-activo):hover { box-shadow: inset 3px 0 0 #84CC16 !important; }
+html.nv-grinch button[data-variant="primary"]:not(:disabled):hover { box-shadow: 0 0 0 1px rgba(132,204,22,.7), 0 5px 16px rgba(77,124,15,.4) !important; }
+html.nv-grinch button[data-variant="primary"]:not(:disabled):hover::after { color: #D9F99D; text-shadow: 0 0 3px #4D7C0F, 0 0 6px #84CC16; }
+html.nv-grinch button:focus-visible, html.nv-grinch a:focus-visible, html.nv-grinch [role="tab"]:focus-visible { outline-color: #4D7C0F; }
+html.nv-grinch .nv-chispa, html.nv-grinch .nv-estela { color: #84CC16; text-shadow: 0 0 5px rgba(77,124,15,.9); }
+html.nv-grinch .nv-chispa.nv-copo { color: #E4EFD2; text-shadow: 0 0 3px #4D7C0F; }
+html.nv-grinch .nv-card::before { filter: grayscale(1) brightness(.82); }
+html.nv-grinch input[type="checkbox"], html.nv-grinch input[type="radio"], html.nv-grinch input[type="range"] { accent-color: #4D7C0F !important; }
+html.nv-grinch .nv-saludo { background: linear-gradient(90deg, rgba(77,124,15,.12), rgba(31,41,55,.08)) !important; border-color: rgba(77,124,15,.4) !important; }

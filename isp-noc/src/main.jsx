@@ -2,7 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Toaster } from 'react-hot-toast';
+import { Toaster, ToastBar } from 'react-hot-toast';
+import imgAceboToast from './assets/navidad/acebo.png';
 import './index.css';
 import { useAuthStore }    from './store/auth.store';
 import Layout              from './components/layout/Layout';
@@ -18,7 +19,9 @@ import Clientes            from './pages/Clientes';
 import ClienteDetalle      from './pages/ClienteDetalle';
 import LogsPage            from './pages/Logs';
 import ConfigTiposOrden    from './pages/ConfigTiposOrden';
+import ReglasCodigoOnu     from './pages/ReglasCodigoOnu';
 import MapaPage            from './pages/Mapa';
+import ModoNavideno        from './pages/ModoNavideno';
 // ── Almacén ──────────────────────────────────────────────────
 import AlmacenDashboard    from './pages/almacen/AlmacenDashboard';
 import AlmacenInventario   from './pages/almacen/AlmacenInventario';
@@ -75,7 +78,9 @@ function App() {
                 <Route path="/usuarios" element={<SuperAdminRoute><UsuariosPage /></SuperAdminRoute>} />
                 <Route path="/logs"     element={<SuperAdminRoute><LogsPage /></SuperAdminRoute>}     />
                 <Route path="/tipos-orden" element={<SuperAdminRoute><ConfigTiposOrden /></SuperAdminRoute>} />
+                <Route path="/reglas-codigo-onu" element={<SuperAdminRoute><ReglasCodigoOnu /></SuperAdminRoute>} />
                 <Route path="/perfil"   element={<PerfilPage />} />
+                <Route path="/modo-navideno" element={<SuperAdminRoute><ModoNavideno /></SuperAdminRoute>} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Layout>
@@ -97,6 +102,18 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       },
       success: { iconTheme: { primary: '#3fb950', secondary: 'transparent' } },
       error:   { iconTheme: { primary: '#f85149', secondary: 'transparent' } },
-    }} />
+    }}>
+      {(t) => (
+        <ToastBar toast={t}>
+          {({ icon, message }) => (
+            <>
+              {document.documentElement.classList.contains('nv-festivo') && <img src={imgAceboToast} alt="" width="22" style={{ flexShrink: 0 }} />}
+              {icon}
+              {message}
+            </>
+          )}
+        </ToastBar>
+      )}
+    </Toaster>
   </QueryClientProvider>
 );

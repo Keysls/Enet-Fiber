@@ -1,12 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
+import { useNavidadClase, useNavidad } from '../../hooks/useNavidad';
+import { PapaNoel, PapaEsquina, Nieve, Segura, PreguntaNavidad } from '../Navidad';
 
 const BREAKPOINT_MOVIL  = 1024;
 const SIDEBAR_EXPANDIDO = 224;   // debe coincidir con el width del Sidebar
 const SIDEBAR_COLAPSADO = 64;    // debe coincidir con el width colapsado del Sidebar
 
 export default function Layout({ children }) {
+  useNavidadClase();
+  const { activo: navidad, papaNoel, papaNoelMinutos, nieveInterior } = useNavidad();
   const [esMovil, setEsMovil] = useState(
     typeof window !== 'undefined' && window.innerWidth < BREAKPOINT_MOVIL
   );
@@ -54,6 +58,10 @@ export default function Layout({ children }) {
       }}>
         {children}
       </main>
+      <Segura>{navidad && nieveInterior && <Nieve ligera />}</Segura>
+      <Segura><PapaEsquina /></Segura>
+      <Segura><PreguntaNavidad /></Segura>
+      <Segura>{navidad && papaNoel && <PapaNoel minutos={papaNoelMinutos} />}</Segura>
     </div>
   );
 }

@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, LogOut, Menu, PanelLeft, Bell, BellOff, MapPin, Wifi, Clock, Check, CheckCheck, Shield, Key } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
+import { useNavidad, useModoNavidad } from '../../hooks/useNavidad';
+import { CampanaNavidad, CuentaRegresiva, AdornoLogoVista, Segura } from '../Navidad';
 import { sedesApi, notificacionesApi, authApi } from '../../services/api';
 
 const TITULOS = {
@@ -47,6 +49,9 @@ function useEsAngosto(breakpoint = 600) {
 }
 
 export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle, onColapsarToggle }) {
+  const { activo: navidad, intensidad } = useNavidad();
+  const festivo = navidad && intensidad !== 'sutil';
+  const { modo: modoNav, elegir: elegirModo } = useModoNavidad();
   const usuario = useAuthStore(s => s.usuario);
   const logout  = useAuthStore(s => s.logout);
   const loc     = useLocation();
@@ -94,7 +99,7 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
   });
 
   return (
-    <header style={{
+    <header className="app-topbar" style={{
       position: 'fixed', top: 0, right: 0,
       left: esMovil ? 0 : anchoSidebar,
       height: 56,
@@ -105,6 +110,7 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
       zIndex: 90,
       transition: 'left .2s ease',
     }}>
+      <Segura><CuentaRegresiva /></Segura>
 
       {/* Hamburguesa — solo móvil */}
       {esMovil && (
@@ -227,7 +233,7 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
               background: showNotis ? '#F4F8FC' : 'transparent',
               border: 'none', cursor: 'pointer', color: '#5A7A9A',
             }}>
-            <Bell size={18}/>
+            {festivo ? <Segura><CampanaNavidad size={20} activa={notificaciones.length > 0} /></Segura> : <Bell size={18}/>}
             {notificaciones.length > 0 && (
               <span style={{
                 position: 'absolute', top: 7, right: 8,
@@ -342,6 +348,7 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
               border: '1px solid', borderColor: showMenu ? '#E2ECF4' : 'transparent',
               cursor: 'pointer', transition: 'all .15s',
             }}>
+            <div style={{ position: 'relative', isolation: 'isolate', flexShrink: 0 }}>
             <div style={{
               width: 32, height: 32, borderRadius: 8, flexShrink: 0,
               background: rolCfg.color,
@@ -349,6 +356,8 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
               fontSize: 12, fontWeight: 800, color: '#fff',
             }}>
               {iniciales || '?'}
+            </div>
+              {festivo && <Segura><AdornoLogoVista tipo="gorro" size={32} lado="izq" /></Segura>}
             </div>
 
             {/* Nombre + rol — solo desktop */}
@@ -419,6 +428,21 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
                     onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
                     <Shield size={15}/> Mi perfil y seguridad
                   </button>
+                  {navidad && (
+                    <button
+                      onClick={() => { setShowMenu(false); elegirModo(modoNav === 'grinch' ? 'navidad' : 'grinch'); }}
+                      style={{
+                        width: '100%', display: 'flex', alignItems: 'center', gap: 9,
+                        padding: '8px 10px', borderRadius: 8,
+                        background: 'transparent', border: 'none', cursor: 'pointer',
+                        fontSize: 13, color: modoNav === 'grinch' ? '#B91C1C' : '#4D7C0F', marginBottom: 2,
+                      }}
+                      onMouseEnter={e => { e.currentTarget.style.background = modoNav === 'grinch' ? '#FEF2F2' : '#F7FEE7'; }}
+                      onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
+                      <span style={{ width: 15, textAlign: 'center' }}>{modoNav === 'grinch' ? '\u{1F384}' : '\u{1F612}'}</span>
+                      {modoNav === 'grinch' ? 'Cambiar a modo Navidad' : 'Cambiar a modo Grinch'}
+                    </button>
+                  )}
                   <button
                     onClick={() => { setShowMenu(false); logout(); }}
                     style={{

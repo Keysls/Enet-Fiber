@@ -7,6 +7,7 @@ import { Card, Btn, Modal, Spinner, Empty } from '../components/ui';
 import { fmtFechaHora } from '../utils/helpers';
 import { useTiposOrden } from '../hooks/useTiposOrden';
 import { useAuthStore } from '../store/auth.store';
+import { AvisoCodigoOnu, useValidarCodigoOnu } from '../components/ui/AvisoCodigoOnu';
 
 // ─────────────────────────────────────────────────────────────
 // MODAL CONFIRMACIÓN — con SN editable (autorización vía OLT)
@@ -18,6 +19,8 @@ function ModalAutorizar({ open, onClose, config, onConfirmar, loading, tipoLabel
   
   const orden      = config?.instalacion?.orden;
   const snOriginal = config?.serialNumber || '';
+  const vSn = useValidarCodigoOnu(serialNumber); // reglas de formato (null si no hay)
+  const snInvalido = snModified && !!vSn && !vSn.valido;
 
   useEffect(() => {
     if (config) {
@@ -31,7 +34,8 @@ function ModalAutorizar({ open, onClose, config, onConfirmar, loading, tipoLabel
   const handleSubmit = () => {
     const sn = serialNumber.trim().toUpperCase();
     if (!sn) { toast.error('El SN no puede estar vacío'); return; }
-    const payload = snModified ? { serialNumber: sn } : {};
+    if (snInvalido) { toast.error(vSn.error); return; }
+    const payload = snModified ? { serialNumber: vSn?.normalizado || sn } : {};
     onConfirmar(payload);
   };
 
@@ -71,8 +75,8 @@ function ModalAutorizar({ open, onClose, config, onConfirmar, loading, tipoLabel
               setSerialNumber(e.target.value);
               setSnModified(e.target.value.trim().toUpperCase() !== snOriginal.toUpperCase());
             }}
-            onBlur={e => setSerialNumber(e.target.value.trim().toUpperCase())}
-            placeholder="XPON123456789"
+            onBlur={e => setSerialNumber(vSn?.normalizado || e.target.value.trim().toUpperCase())}
+            placeholder="XPON23833AA0"
             disabled={loading}
             style={{
               width: '100%', padding: '10px 14px',
@@ -83,6 +87,7 @@ function ModalAutorizar({ open, onClose, config, onConfirmar, loading, tipoLabel
               outline: 'none', boxSizing: 'border-box', textTransform: 'uppercase',
             }}
           />
+          {snModified && <AvisoCodigoOnu valor={serialNumber} onUsar={s => { setSerialNumber(s); }} />}
           <div style={{ fontSize: 11, color: 'var(--txt-3)', marginTop: 6 }}>
             💡 Si el técnico cargó mal el SN, modificalo aquí antes de autorizar.
           </div>
@@ -90,7 +95,7 @@ function ModalAutorizar({ open, onClose, config, onConfirmar, loading, tipoLabel
 
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', paddingTop: 14, borderTop: '1px solid var(--border)' }}>
           <Btn variant="ghost" onClick={onClose} disabled={loading}>Cancelar</Btn>
-          <Btn variant="primary" onClick={handleSubmit} loading={loading} icon={<ShieldCheck size={14}/>}>
+          <Btn variant="primary" onClick={handleSubmit} loading={loading} disabled={snInvalido} icon={<ShieldCheck size={14}/>}>
             {loading ? 'Autorizando...' : 'Autorizar en OLT'}
           </Btn>
         </div>

@@ -4,10 +4,14 @@ import { NavLink, useLocation } from 'react-router-dom';
 import {
   Activity, ClipboardList, Users, GitBranch,
   MapPin, Wifi, Contact, LayoutDashboard,
-  Package, BookOpen, BarChart2, LogOut, Shield, Settings, ScanSearch, Map,
+  Package, BookOpen, BarChart2, LogOut, Shield, Settings, ScanSearch, Map, Tag,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
+import { AdornoLogo, ArbolMenu, Segura } from '../Navidad';
+import { iconoNavideno } from '../iconosNavidad';
+import { useNavidad } from '../../hooks/useNavidad';
 import api from '../../services/api';
+import { Snowflake } from 'lucide-react';
 
 // ─── Estilos base ───────────────────────────────────────────────────────────
 const S = {
@@ -196,7 +200,9 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
     { to: '/sedes',       label: 'Sedes',         icon: MapPin   },
     { to: '/usuarios',    label: 'Usuarios',      icon: Users    },
     { to: '/tipos-orden', label: 'Tipos de Orden', icon: Settings },
+    { to: '/reglas-codigo-onu', label: 'Reglas de códigos ONU', icon: Tag },
     { to: '/logs',        label: 'Logs',          icon: Shield   },
+    { to: '/modo-navideno', label: 'Modo navideño', icon: Snowflake },
   ];
 
   const EXACT = ['/', '/almacen'];
@@ -229,17 +235,20 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
           ...S.header,
           justifyContent: colapsado ? 'center' : 'flex-start',
         }}>
-          <div style={S.logoWrap}>
-            <img
-              src="/logo-e.png"
-              alt="Enet"
-              style={{ width: 22, height: 22, objectFit: 'contain' }}
-              onError={e => {
-                e.target.style.display = 'none';
-                e.target.parentElement.innerHTML =
-                  '<span style="font-size:15px;font-weight:900;color:#2563EB">E</span>';
-              }}
-            />
+          <div style={{ position: 'relative', flexShrink: 0, isolation: 'isolate' }}>
+            <div style={S.logoWrap}>
+              <img
+                src="/logo-e.png"
+                alt="Enet"
+                style={{ width: 22, height: 22, objectFit: 'contain' }}
+                onError={e => {
+                  e.target.style.display = 'none';
+                  e.target.parentElement.innerHTML =
+                    '<span style="font-size:15px;font-weight:900;color:#2563EB">E</span>';
+                }}
+              />
+            </div>
+            <Segura><AdornoLogo size={32} /></Segura>
           </div>
           {!colapsado && (
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -287,7 +296,7 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
             </>
           )}
         </nav>
-
+        <Segura><ArbolMenu colapsado={colapsado} /></Segura>
       </aside>
     </>
   );
@@ -295,12 +304,15 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
 
 // ─── NavItem ─────────────────────────────────────────────────────────────────
 function NavItem({ to, label, Icon, active, colapsado, esMovil, onCerrar }) {
+  const { activo: navActivo, intensidad: navInt } = useNavidad();
+  const iconoNav = navActivo && navInt !== 'sutil' ? iconoNavideno(to) : null;
   const activeStyle   = { ...S.itemBase, ...S.itemActive,   justifyContent: colapsado ? 'center' : 'flex-start' };
   const inactiveStyle = { ...S.itemBase, ...S.itemInactive, justifyContent: colapsado ? 'center' : 'flex-start' };
 
   return (
     <NavLink
       to={to}
+      className={active ? 'nav-activo' : undefined}
       onClick={() => { if (esMovil) onCerrar(); }}
       title={colapsado ? label : undefined}
       style={active ? activeStyle : inactiveStyle}
@@ -317,7 +329,7 @@ function NavItem({ to, label, Icon, active, colapsado, esMovil, onCerrar }) {
         }
       }}
     >
-      <Icon size={17} style={{ flexShrink: 0 }}/>
+      {iconoNav ? <img src={iconoNav} alt="" width="19" height="19" style={{ flexShrink: 0 }} /> : <Icon size={17} style={{ flexShrink: 0 }}/>}
       {!colapsado && <span>{label}</span>}
     </NavLink>
   );

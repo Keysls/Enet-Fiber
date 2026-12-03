@@ -2,6 +2,7 @@ const prisma = require('../utils/prisma');
 const { anotarMovimiento } = require('../utils/onuMovimientos');
 const { inicioDiaPeru, finDiaPeru } = require('../utils/fechaPeru');
 const { saldosPorSede } = require('../utils/inventarioSedes');
+const { buscarOnuPorCodigo } = require('../utils/codigoOnu');
 
 // ── POST /api/stock/mi-devolucion ────────────────────────────
 // El tecnico registra una devolucion. Puede incluir:
@@ -693,12 +694,11 @@ const revisarRecojo = async (req, res, next) => {
 
         // Si tiene codigo PON, registrar/actualizar en tabla onus para disponible
         if (recojo.codigoPon) {
-          const onuExistente = await tx.onu.findUnique({
-            where: { codigoPon: recojo.codigoPon },
-          });
+          // Búsqueda tolerante: el retiro pudo guardarse con otro formato (minúsculas, separadores, 16 hex)
+          const onuExistente = await buscarOnuPorCodigo(tx, recojo.codigoPon);
           if (onuExistente) {
             await tx.onu.update({
-              where: { codigoPon: recojo.codigoPon },
+              where: { id: onuExistente.id },
               data:  { tecnicoId: null, cliente: null, sedeId, salidaDirecta: false },
             });
           } else {

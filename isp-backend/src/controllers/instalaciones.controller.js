@@ -3,6 +3,7 @@ const multer  = require('multer');
 const path    = require('path');
 const fs      = require('fs');
 const { autorizarConReintentos } = require('./olt/onu-autorizacion.service');
+const { validarCodigoOnu, esModoTolerante, errorCodigo, anotarFueraDeFormato } = require('../utils/codigoOnu');
 
 const { TIPOS_AUTORIZAN_OLT } = require('../utils/tipoOrden');
 // Alias local para no cambiar el resto del código
@@ -274,7 +275,14 @@ const subirFotos = async (req, res, next) => {
 const guardarEquipo = async (req, res, next) => {
   try {
     if (!(await exigirTecnicoAsignado(req, res, req.params.instalacionId))) return;
-    const { modeloOnu, marcaOnu, serieOnu } = req.body;
+    const { modeloOnu, marcaOnu } = req.body;
+    let serieOnu = req.body.serieOnu;
+    // Solo se normaliza (mayúsculas, sin separadores); este endpoint nunca rechaza por formato
+    if (serieOnu && String(serieOnu).trim()) {
+      const v = await validarCodigoOnu(serieOnu);
+      if (v.normalizado) serieOnu = v.normalizado;
+      if (!v.valido && esModoTolerante(req)) anotarFueraDeFormato(req, { origen: 'instalaciones.serie_onu', entrada: req.body.serieOnu, guardado: serieOnu, validacion: v, ordenId: req.params.instalacionId });
+    }
     const instalacion = await prisma.instalacion.update({
       where: { id: req.params.instalacionId },
       data:  { modeloOnu, marcaOnu, serieOnu },
@@ -302,11 +310,14 @@ const guardarConfigOnu = async (req, res, next) => {
       where: { instalacionId: req.params.instalacionId },
     });
 
-    // Validar formato de serialNumber (código PON) si se proporciona
-    if (serialNumber && serialNumber.trim()) {
-      const ponRegex = /^[A-Za-z0-9]{4,20}$/;
-      if (!ponRegex.test(serialNumber.trim()))
-        return res.status(400).json({ error: 'Formato de serial ONU inválido. Solo letras y números, 4-20 caracteres.' });
+    // Serial ONU (código PON): se normaliza siempre. La app (TECNICO) nunca recibe un 400 por el formato
+    // (si no, la instalación se queda atascada en la cola); si no cumple, se registra para "Códigos por revisar".
+    let serialGuardar = serialNumber;
+    if (serialNumber && String(serialNumber).trim()) {
+      const v = await validarCodigoOnu(serialNumber);
+      if (!v.valido && !esModoTolerante(req)) return errorCodigo(res, v);
+      serialGuardar = v.normalizado || String(serialNumber).trim();
+      if (!v.valido) anotarFueraDeFormato(req, { origen: 'config_onu.serial_number', entrada: serialNumber, guardado: serialGuardar, validacion: v, ordenId: req.params.instalacionId });
     }
 
     const config = await prisma.configOnu.upsert({
@@ -318,7 +329,7 @@ const guardarConfigOnu = async (req, res, next) => {
         gateway:  existente?.gateway || null,
         dns1, dns2,
         ssid, ssidPassword, ssid5ghz, ssidPassword5ghz,
-        serialNumber, mac, ponMode,
+        serialNumber: serialGuardar, mac, ponMode,
         potenciaRx:  potenciaRx  ? parseFloat(potenciaRx)  : null,
         potenciaTx:  potenciaTx  ? parseFloat(potenciaTx)  : null,
         temperatura: temperatura ? parseFloat(temperatura) : null,
@@ -334,7 +345,7 @@ const guardarConfigOnu = async (req, res, next) => {
       update: {
         dns1, dns2,
         ssid, ssidPassword, ssid5ghz, ssidPassword5ghz,
-        serialNumber, mac, ponMode,
+        serialNumber: serialGuardar, mac, ponMode,
         potenciaRx:  potenciaRx  ? parseFloat(potenciaRx)  : undefined,
         potenciaTx:  potenciaTx  ? parseFloat(potenciaTx)  : undefined,
         temperatura: temperatura ? parseFloat(temperatura) : undefined,
@@ -362,7 +373,14 @@ const guardarConfigOnu = async (req, res, next) => {
 const sincronizarOffline = async (req, res, next) => {
   try {
     if (!(await exigirTecnicoAsignado(req, res, req.params.instalacionId))) return;
-    const { configOnu, observaciones } = req.body;
+    const { observaciones } = req.body;
+    let configOnu = req.body.configOnu;
+    if (configOnu?.serialNumber && String(configOnu.serialNumber).trim()) {
+      const v = await validarCodigoOnu(configOnu.serialNumber);
+      const sn = v.normalizado || String(configOnu.serialNumber).trim();
+      if (!v.valido && esModoTolerante(req)) anotarFueraDeFormato(req, { origen: 'config_onu.serial_number', entrada: configOnu.serialNumber, guardado: sn, validacion: v, ordenId: req.params.instalacionId });
+      configOnu = { ...configOnu, serialNumber: sn };
+    }
     const resultado = await prisma.$transaction(async (tx) => {
       let config = null;
       if (configOnu) {
@@ -660,11 +678,19 @@ const autorizarManual = async (req, res, next) => {
     // CASO 2: Autorización normal con OLT (ZTE, etc)
     // ═══════════════════════════════════════════════════════════
 
-    // Si el NOC pasó un SN corregido, actualizar antes de autorizar
-    if (snCorregido && snCorregido.trim() && snCorregido !== instalacion.configOnu.serialNumber) {
+    // Si el NOC pasó un SN corregido, actualizar antes de autorizar.
+    // Paneles web: estricto (400 antes de tocar nada). TECNICO: tolerante, se normaliza y se registra.
+    let snNormalizado = null;
+    if (snCorregido && String(snCorregido).trim()) {
+      const v = await validarCodigoOnu(snCorregido);
+      if (!v.valido && !esModoTolerante(req)) return errorCodigo(res, v);
+      snNormalizado = v.normalizado || String(snCorregido).trim().toUpperCase();
+      if (!v.valido) anotarFueraDeFormato(req, { origen: 'config_onu.serial_number', entrada: snCorregido, guardado: snNormalizado, validacion: v, ordenId: instalacion.ordenId });
+    }
+    if (snNormalizado && snNormalizado !== instalacion.configOnu.serialNumber) {
       await prisma.configOnu.update({
         where: { instalacionId: req.params.instalacionId },
-        data:  { serialNumber: snCorregido.trim().toUpperCase() },
+        data:  { serialNumber: snNormalizado },
       });
       await prisma.logActividad.create({
         data: {
@@ -674,13 +700,13 @@ const autorizarManual = async (req, res, next) => {
           registroId: instalacion.configOnu.id,
           detalles: {
             snAnterior: instalacion.configOnu.serialNumber,
-            snNuevo:    snCorregido.trim().toUpperCase(),
+            snNuevo:    snNormalizado,
             ordenId:    instalacion.ordenId,
           },
           ip: req.ip,
         },
       });
-      instalacion.configOnu.serialNumber = snCorregido.trim().toUpperCase();
+      instalacion.configOnu.serialNumber = snNormalizado;
     }
 
     if (!instalacion.configOnu.serialNumber)

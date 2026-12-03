@@ -241,6 +241,7 @@ export const onusApi = {
   disponibles:     (params)    => api.get('/onus', { params: { ...params, solo_disponibles: true } }),
   crear:           (data)      => api.post('/onus', data),
   actualizarCodigo:(id, data)  => api.patch(`/onus/${id}/codigo`, data),
+  reglas:          ()          => api.get('/onus/reglas'),
 };
  
 export const planesApi = {

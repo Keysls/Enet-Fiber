@@ -7,6 +7,7 @@ import { fmtMinutos, minutosDesde, TIPO_COLOR } from '../utils/helpers';
 import { useTiposOrden } from '../hooks/useTiposOrden';
 import { withSede } from '../utils/helpers';
 import { useAuthStore } from '../store/auth.store';
+import { TarjetaNavidad } from '../components/Navidad';
 
 
 function LiveClock() {
@@ -131,6 +132,8 @@ export default function MonitorPage() {
       `}</style>
 
       <div className="mon-pad animate-fade">
+
+        <TarjetaNavidad />
 
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>

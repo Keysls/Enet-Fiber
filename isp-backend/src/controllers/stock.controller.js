@@ -5,6 +5,7 @@ const { anotarMovimiento, anotarMovimientos, movimientosPorReferencia } = requir
 const { saldosPorSede, totalesPorProducto, elegirSedeConsumo } = require('../utils/inventarioSedes');
 const { tecnicoTrabajaEn, puedeVerTecnico, sedeBaseDe, sedesExtraDe, visitantesDeSede } = require('../utils/sedeApoyo');
 const { fechaDelPanel } = require('../utils/fechaPeru');
+const { resolverCodigoOnu, anotarFueraDeFormato, candidatosBusqueda } = require('../utils/codigoOnu');
 const { notificacionRequerimiento, enviarCorreoConSede, baseTemplate } = require('../utils/mailer');
 const { decrypt } = require('./olt/encryption');
 const { verificarYAlertarStockBajo, notificarIngreso } = require('../utils/stockAlertas');
@@ -1664,10 +1665,18 @@ const registrarConsumo = async (req, res, next) => {
     });
     if (!tecnico) return res.status(404).json({ error: 'Técnico no encontrado' });
 
-    const { items, motivo, descripcion, ordenId } = req.body;
+    let { items, motivo, descripcion, ordenId } = req.body;
     // items: [{ productoId, cantidad }]
     if (!Array.isArray(items) || items.length === 0)
       return res.status(400).json({ error: 'Debe indicar al menos un item' });
+
+    // El código de cada ONU se cambia por el que tiene guardado en el inventario (la app puede mandarlo
+    // en minúsculas, con separadores o en 16 hex); si no se encuentra, se normaliza. Nunca rechaza.
+    items = await Promise.all(items.map(async (i) => {
+      if (!i?.codigoPon) return i;
+      const { codigo } = await resolverCodigoOnu(prisma, i.codigoPon, { tecnicoId: tecnico.id, productoId: i.productoId ? Number(i.productoId) : null });
+      return { ...i, codigoPon: codigo || i.codigoPon };
+    }));
 
     // La app móvil ya convierte metros→unidades antes de enviar
     // El backend guarda directamente sin reconvertir
@@ -1693,7 +1702,7 @@ const registrarConsumo = async (req, res, next) => {
     for (const item of itemsCrudos) {
       const yaExiste = await prisma.consumoTecnico.findFirst({
         where: item.codigoPon
-          ? { tecnicoId: tecnico.id, codigoPon: item.codigoPon }
+          ? { tecnicoId: tecnico.id, codigoPon: { in: candidatosBusqueda(item.codigoPon), mode: 'insensitive' } }
           : {
               tecnicoId:   tecnico.id,
               productoId:  item.productoId,
@@ -1861,7 +1870,7 @@ for (const item of itemsNormalizados) {
         where: {
           tecnicoId: tecnico.id,
           estado:    'en_mano',
-          codigoPon: { in: itemsConPon.map(i => i.codigoPon) },
+          codigoPon: { in: itemsConPon.flatMap(i => candidatosBusqueda(i.codigoPon)), mode: 'insensitive' },
         },
         data: {
           estado:     'entregado',
@@ -1900,10 +1909,22 @@ const registrarRetiro = async (req, res, next) => {
         sedeRecojo = ordenRetiro.sedeId;
     }
 
+    // Códigos de ONU: se usa el que ya está guardado si la ONU existe; si no, el normalizado.
+    // Nunca se rechaza por formato (la app reintentaría para siempre): si no cumple, queda para "Códigos por revisar".
+    const itemsRetiro = [];
+    for (const it of items) {
+      if (it?.tipoEquipo === 'ONU' && it.codigoPon) {
+        const { codigo, existente, validacion } = await resolverCodigoOnu(prisma, it.codigoPon, { tecnicoId: tecnico.id, productoId: it.productoId ? Number(it.productoId) : null });
+        const guardado = codigo || String(it.codigoPon).trim();
+        if (!validacion.valido && !existente) anotarFueraDeFormato(req, { origen: 'stock.mi-retiro', entrada: it.codigoPon, guardado, validacion, ordenId });
+        itemsRetiro.push({ ...it, codigoPon: guardado });
+      } else itemsRetiro.push(it);
+    }
+
     const registros = await prisma.$transaction(async (tx) => {
       const resultados = [];
 
-      for (const item of items) {
+      for (const item of itemsRetiro) {
         const productoId = item.productoId ? Number(item.productoId) : null;
 
         // ── Idempotencia: si ya existe un recojo "en_mano" con este mismo
@@ -1913,7 +1934,7 @@ const registrarRetiro = async (req, res, next) => {
         // reintento sumaba de nuevo al inventario y creaba otra fila de Recojo.
         if (item.codigoPon) {
           const existente = await tx.recojo.findFirst({
-            where: { tecnicoId: tecnico.id, codigoPon: item.codigoPon, estado: 'en_mano' },
+            where: { tecnicoId: tecnico.id, codigoPon: { in: candidatosBusqueda(item.codigoPon), mode: 'insensitive' }, estado: 'en_mano' },
           });
           if (existente) {
             resultados.push(existente);

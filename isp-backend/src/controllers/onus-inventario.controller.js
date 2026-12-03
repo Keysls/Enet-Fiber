@@ -1,5 +1,6 @@
 const prisma = require('../utils/prisma');
 const { anotarMovimiento } = require('../utils/onuMovimientos');
+const { validarCodigoOnu, buscarOnuPorCodigo, errorCodigo } = require('../utils/codigoOnu');
 
 const getSedeId = (req) => {
   if (req.usuario?.rol === 'ADMIN') return req.usuario.sedeId;
@@ -72,14 +73,19 @@ const crear = async (req, res, next) => {
   try {
     const sedeId = getSedeId(req);
     const productoId = Number(req.body.producto_id || req.body.productoId);
-    const codigoPon = normalizePon(req.body.codigo_pon || req.body.codigoPon);
+    const entrada = req.body.codigo_pon || req.body.codigoPon;
 
-    if (!sedeId || !productoId || !codigoPon) {
+    if (!sedeId || !productoId || !normalizePon(entrada)) {
       return res.status(400).json({ error: 'Producto, sede y PON-SN son obligatorios' });
     }
 
-    const duplicada = await prisma.onu.findFirst({ where: { codigoPon } });
-    if (duplicada) return res.status(409).json({ error: `El PON-SN "${codigoPon}" ya esta registrado` });
+    // Panel web: estricto. Normaliza (mayúsculas, sin separadores, 16 hex -> prefijo) y valida contra las reglas del modelo
+    const validacion = await validarCodigoOnu(entrada, { productoId });
+    if (!validacion.valido) return errorCodigo(res, validacion);
+    const codigoPon = validacion.normalizado;
+
+    const duplicada = await buscarOnuPorCodigo(prisma, entrada);
+    if (duplicada) return res.status(409).json({ error: `El PON-SN "${duplicada.codigoPon}" ya esta registrado` });
 
     const producto = await prisma.producto.findUnique({ where: { id: productoId } });
     if (!producto || !producto.estado) return res.status(404).json({ error: 'Producto no encontrado o inactivo' });
@@ -97,8 +103,8 @@ const crear = async (req, res, next) => {
 
 const actualizarCodigo = async (req, res, next) => {
   try {
-    const codigoPon = normalizePon(req.body.codigo_pon || req.body.codigoPon);
-    if (!codigoPon) return res.status(400).json({ error: 'El PON-SN es obligatorio' });
+    const entrada = req.body.codigo_pon || req.body.codigoPon;
+    if (!normalizePon(entrada)) return res.status(400).json({ error: 'El PON-SN es obligatorio' });
 
     const id = Number(req.params.id);
     const sedeId = getSedeId(req);
@@ -109,8 +115,17 @@ const actualizarCodigo = async (req, res, next) => {
       return res.status(403).json({ error: 'No tienes acceso a esta ONU' });
     }
 
-    const duplicada = await prisma.onu.findFirst({ where: { codigoPon, id: { not: id } } });
-    if (duplicada) return res.status(409).json({ error: `El PON-SN "${codigoPon}" ya esta registrado` });
+    // Mismo código que ya tiene (aunque sea uno viejo fuera de formato): no hay nada que cambiar
+    const validacion = await validarCodigoOnu(entrada, { productoId: onu.productoId });
+    if (onu.codigoPon && (normalizePon(entrada) === onu.codigoPon || validacion.normalizado === onu.codigoPon)) {
+      const igual = await prisma.onu.findUnique({ where: { id }, include: { producto: true } });
+      return res.json(mapOnu(igual));
+    }
+    if (!validacion.valido) return errorCodigo(res, validacion);
+    const codigoPon = validacion.normalizado;
+
+    const duplicada = await buscarOnuPorCodigo(prisma, entrada);
+    if (duplicada && duplicada.id !== id) return res.status(409).json({ error: `El PON-SN "${duplicada.codigoPon}" ya esta registrado` });
 
     const actualizada = await prisma.onu.update({
       where: { id },

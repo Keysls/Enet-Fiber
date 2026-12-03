@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 220 220">
+<g transform="translate(30 34) scale(1.2)" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.09"><path d="M0-10V10M-8.7-5L8.7 5M-8.7 5L8.7-5"/><path d="M-3-8L0-5L3-8M-3 8L0 5L3 8" stroke-width="1.2"/></g>
+<g transform="translate(150 58) scale(0.9)" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.09"><path d="M0-10V10M-8.7-5L8.7 5M-8.7 5L8.7-5"/><path d="M-3-8L0-5L3-8M-3 8L0 5L3 8" stroke-width="1.2"/></g>
+<g transform="translate(92 118) scale(1.0)" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.09"><path d="M0-10V10M-8.7-5L8.7 5M-8.7 5L8.7-5"/><path d="M-3-8L0-5L3-8M-3 8L0 5L3 8" stroke-width="1.2"/></g>
+<g transform="translate(190 170) scale(1.3)" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.09"><path d="M0-10V10M-8.7-5L8.7 5M-8.7 5L8.7-5"/><path d="M-3-8L0-5L3-8M-3 8L0 5L3 8" stroke-width="1.2"/></g>
+<g transform="translate(40 180) scale(0.8)" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.09"><path d="M0-10V10M-8.7-5L8.7 5M-8.7 5L8.7-5"/><path d="M-3-8L0-5L3-8M-3 8L0 5L3 8" stroke-width="1.2"/></g>
+<g transform="translate(120 200) scale(0.7)" stroke="#fff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.09"><path d="M0-10V10M-8.7-5L8.7 5M-8.7 5L8.7-5"/><path d="M-3-8L0-5L3-8M-3 8L0 5L3 8" stroke-width="1.2"/></g>
+<path d="M70 15 L71.6 18.4 L75 20 L71.6 21.6 L70 25 L68.4 21.6 L65 20 L68.4 18.4 Z" fill="#F5C84C" opacity=".35"/>
+<path d="M180 105 L181.6 108.4 L185 110 L181.6 111.6 L180 115 L178.4 111.6 L175 110 L178.4 108.4 Z" fill="#F5C84C" opacity=".35"/>
+<path d="M20 115 L21.6 118.4 L25 120 L21.6 121.6 L20 125 L18.4 121.6 L15 120 L18.4 118.4 Z" fill="#F5C84C" opacity=".35"/>
+<path d="M120 155 L121.6 158.4 L125 160 L121.6 161.6 L120 165 L118.4 161.6 L115 160 L118.4 158.4 Z" fill="#F5C84C" opacity=".35"/>
+<path d="M200 25 L201.6 28.4 L205 30 L201.6 31.6 L200 35 L198.4 31.6 L195 30 L198.4 28.4 Z" fill="#F5C84C" opacity=".35"/>
+<path d="M90 65 L91.6 68.4 L95 70 L91.6 71.6 L90 75 L88.4 71.6 L85 70 L88.4 68.4 Z" fill="#F5C84C" opacity=".35"/>
+</svg>

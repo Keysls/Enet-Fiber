@@ -231,6 +231,14 @@ export const onusInventarioApi = {
   disponiblesTodas:(params)   => api.get('/onus', { params: { ...params, solo_disponibles: true, incluir_sin_codigo: true } }),
   crear:           (data)     => api.post('/onus', data),
   actualizarCodigo:(id, data) => api.patch(`/onus/${id}/codigo`, data),
+  // Reglas de formato del código PON (por modelo)
+  reglas:          ()         => api.get('/onus/reglas'),
+  reglasTodas:     ()         => api.get('/onus/reglas', { params: { todas: 1 } }),
+  productosOnu:    ()         => api.get('/onus/reglas/productos'),
+  crearRegla:      (data)     => api.post('/onus/reglas', data),
+  editarRegla:     (id, data) => api.patch(`/onus/reglas/${id}`, data),
+  probarRegla:     (data)     => api.post('/onus/reglas/probar', data),
+  codigosPorRevisar: ()       => api.get('/onus/codigos-por-revisar'),
 };
 
 export const siscadreApi = {

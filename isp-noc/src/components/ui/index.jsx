@@ -1,6 +1,8 @@
 import React from 'react';
 import { ESTADO_CONFIG } from "../../utils/helpers";
 import ReactDOM from 'react-dom';
+import { navidadFestivo } from '../../hooks/useNavidad';
+import imgMunecoVacio from '../../assets/navidad/muneco.png';
 
 /* ── EstadoBadge ─────────────────────────────────────────────── */
 export function EstadoBadge({ estado }) {
@@ -40,7 +42,7 @@ export function Btn({ children, variant = 'primary', size = 'md', onClick, disab
     blue:    { background: 'var(--blue-bg)',  color: 'var(--blue)',      borderColor: 'rgba(88,166,255,0.3)' },
   };
   return (
-    <button type={type} onClick={onClick} disabled={disabled || loading}
+    <button type={type} onClick={onClick} disabled={disabled || loading} data-variant={variant}
       style={{ ...base, ...sizes[size], ...variants[variant], ...style }}>
       {loading ? <Spinner size={11} color="currentColor" /> : icon && <span style={{ display: 'flex' }}>{icon}</span>}
       {children}
@@ -91,7 +93,7 @@ export function Select({ label, children, ...props }) {
 /* ── Card ────────────────────────────────────────────────────── */
 export function Card({ children, style = {}, accent }) {
   return (
-    <div style={{
+    <div className="nv-card" style={{
       background: 'var(--bg-card)',
       border: `1px solid ${accent ? accent + '40' : 'var(--border)'}`,
       borderRadius: 'var(--radius-lg)', padding: 16,
@@ -129,7 +131,7 @@ export function Modal({ open, onClose, title, children, width = 480 }) {
       background: 'rgba(0,0,0,0.5)',
       padding: 20,
     }}>
-      <div style={{
+      <div className="nv-modal-box" style={{
         background: 'var(--bg-card)',
         border: '1px solid var(--border)',
         borderRadius: 16,
@@ -215,9 +217,11 @@ export function LiveTimer({ desde, label = '' }) {
 export function Empty({ icon, title, subtitle }) {
   return (
     <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--txt-3)' }}>
-      <div style={{ fontSize: 32, marginBottom: 10 }}>{icon}</div>
+      {navidadFestivo() && <img src={imgMunecoVacio} alt="" width="44" style={{ display: 'block', margin: '0 auto 8px' }} />}
+      <div style={{ fontSize: 32, marginBottom: 10 }}>{navidadFestivo() ? null : icon}</div>
       <p style={{ fontSize: 14, color: 'var(--txt-2)', fontWeight: 600, marginBottom: 4 }}>{title}</p>
       {subtitle && <p style={{ fontSize: 12 }}>{subtitle}</p>}
+      {navidadFestivo() && <p style={{ fontSize: 11, marginTop: 6, color: '#B91C1C' }}>Todo tranquilo por aquí. ¡Felices fiestas!</p>}
     </div>
   );
 }

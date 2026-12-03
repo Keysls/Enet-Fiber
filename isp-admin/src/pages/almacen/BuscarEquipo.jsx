@@ -8,6 +8,7 @@ import {
 import api from '../../services/api';
 import { useEscaner } from '../../hooks/useEscaner';
 import { Spinner } from '../../components/ui';
+import { normalizarCodigoOnu } from '../../utils/codigoOnu';
 
 // Buscar equipo: dónde está una ONU ahora y todo lo que le pasó.
 // Se busca pegando, escribiendo o escaneando el PON-SN (con la pistola no hace
@@ -66,7 +67,8 @@ const fmtFecha = (f) => new Date(f).toLocaleString('es-PE', {
   day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
-const limpiar = (v) => String(v || '').trim().toUpperCase();
+// Solo normaliza (mayúsculas, sin espacios ni guiones): no bloquea, para encontrar también los códigos viejos
+const limpiar = (v) => normalizarCodigoOnu(v);
 
 export default function BuscarEquipo() {
   const [params, setParams] = useSearchParams();

@@ -6,6 +6,7 @@
 // ONU haya pasado por otras sedes, porque los equipos se mueven entre sedes.
 const prisma = require('../utils/prisma');
 const { tablaDisponible } = require('../utils/onuMovimientos');
+const { buscarOnuPorCodigo, normalizarCodigoOnu, candidatosBusqueda, obtenerReglas } = require('../utils/codigoOnu');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_EN_TEXTO = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
@@ -34,11 +35,13 @@ const accionLegible = (a) => ACCION_LOG[a] || a.toLowerCase().replace(/_/g, ' ')
 
 async function buscarHistorial(req, res, next) {
   try {
-    const codigo = normalizar(req.query.codigo);
+    // Búsqueda tolerante: mayúsculas/minúsculas, separadores y 16 hex; no cambia lo guardado
+    const codigo = normalizarCodigoOnu(req.query.codigo);
     if (codigo.length < 4) return res.status(400).json({ error: 'Escribe o escanea al menos 4 caracteres del código' });
 
-    const onu = await prisma.onu.findFirst({
-      where:   { codigoPon: { equals: codigo, mode: 'insensitive' } },
+    const hallada = await buscarOnuPorCodigo(prisma, req.query.codigo);
+    const onu = !hallada ? null : await prisma.onu.findUnique({
+      where:   { id: hallada.id },
       include: { producto: { select: { nombre: true } }, tecnico: { select: { usuario: { select: { nombre: true, apellido: true } } } } },
     });
 
@@ -50,15 +53,16 @@ async function buscarHistorial(req, res, next) {
       LEFT JOIN sedes s ON s.id = o.sede_id
       LEFT JOIN productos p ON p.id = o.producto_id
       WHERE o.codigo_pon IS NOT NULL
-        AND UPPER(o.codigo_pon) <> ${codigo}
-        AND (UPPER(o.codigo_pon) LIKE '%' || ${codigo} || '%'
-             OR (LENGTH(o.codigo_pon) >= 8 AND ${codigo} LIKE '%' || UPPER(o.codigo_pon) || '%'))
+        AND regexp_replace(UPPER(o.codigo_pon), '[[:space:].:-]', '', 'g') <> ${codigo}
+        AND (regexp_replace(UPPER(o.codigo_pon), '[[:space:].:-]', '', 'g') LIKE '%' || ${codigo} || '%'
+             OR (LENGTH(o.codigo_pon) >= 8 AND ${codigo} LIKE '%' || regexp_replace(UPPER(o.codigo_pon), '[[:space:].:-]', '', 'g') || '%'))
       ORDER BY o.codigo_pon
       LIMIT 15`;
 
     // Todos los códigos que tuvo esta ONU (si se corrigió, lo anterior quedó con el código viejo)
     const hayMovimientos = await tablaDisponible();
-    const codigos = new Set([codigo]);
+    const codigos = new Set([codigo, ...candidatosBusqueda(req.query.codigo, await obtenerReglas())]);
+    if (onu?.codigoPon) codigos.add(normalizar(onu.codigoPon));
     if (onu && hayMovimientos) {
       const cambios = await prisma.onuMovimiento.findMany({ where: { onuId: onu.id }, select: { codigoPon: true } });
       cambios.forEach(c => codigos.add(normalizar(c.codigoPon)));

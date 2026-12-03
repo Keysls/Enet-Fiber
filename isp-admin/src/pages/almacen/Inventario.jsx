@@ -9,6 +9,8 @@ import { useSedeVista } from '../../hooks/useSedeVista';
 import { Card, Spinner, Btn, Input, Select, Badge, Modal as UIModal } from '../../components/ui';
 import { descargarRequerimientoExcel } from '../../utils/requerimientoExcel';
 import { hoyLocal } from '../../utils/helpers';
+import { AvisoCodigoOnu, useValidarCodigoOnu } from '../../components/AvisoCodigoOnu';
+import { useValidadorOnu } from '../../hooks/useReglasOnu';
 
 const ASUNTO_REQUERIMIENTO_DEFECTO = 'Abastecimiento de almacén para los servicios técnicos';
 const LEMA_DEFECTO = 'AÑO DE LA ESPERANZA Y EL FORTALECIMIENTO DE LA DEMOCRACIA';
@@ -463,7 +465,8 @@ function OnuEditRow({ onu, onSave, codigosExistentes = [] }) {
   const [valor,    setValor]    = React.useState(onu.codigo_pon || '');
   const [loading,  setLoading]  = React.useState(false);
 
-  const valorLimpio = valor.trim().toUpperCase();
+  const v = useValidarCodigoOnu(valor, onu.producto_id); // reglas de formato por modelo (null si no hay)
+  const valorLimpio = v?.normalizado || valor.trim().toUpperCase();
   // Duplicado = coincide con otro código ya registrado (no cuenta el propio valor actual)
   const esDuplicado = valorLimpio !== '' && valorLimpio !== onu.codigo_pon &&
     codigosExistentes.some(c => c === valorLimpio);
@@ -471,6 +474,7 @@ function OnuEditRow({ onu, onSave, codigosExistentes = [] }) {
   const guardar = async () => {
     if (!valorLimpio || valorLimpio === onu.codigo_pon) { setEditando(false); return; }
     if (esDuplicado) return; // el botón ya queda deshabilitado, doble seguro
+    if (v && !v.valido) return;
     setLoading(true);
     try {
       await onSave(onu.id, valorLimpio);
@@ -484,12 +488,12 @@ function OnuEditRow({ onu, onSave, codigosExistentes = [] }) {
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, border: esDuplicado ? '1px solid var(--red)' : editando ? '0.5px solid #1D9E75' : '0.5px solid var(--border)', background: esDuplicado ? 'var(--red-bg)' : editando ? '#E1F5EE' : 'var(--bg-card)', transition: 'all .15s' }}>
+    <div onBlur={() => { if (editando && v?.normalizado && v.normalizado !== valor) setValor(v.normalizado); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 8, border: esDuplicado ? '1px solid var(--red)' : editando ? '0.5px solid #1D9E75' : '0.5px solid var(--border)', background: esDuplicado ? 'var(--red-bg)' : editando ? '#E1F5EE' : 'var(--bg-card)', transition: 'all .15s' }}>
       <Wifi size={15} style={{ color: esDuplicado ? 'var(--red)' : editando ? '#0F6E56' : 'var(--txt-3)', flexShrink: 0 }} />
       {editando ? (
         <>
           <input autoFocus value={valor} onChange={e => setValor(e.target.value.toUpperCase())} onKeyDown={e => { if (e.key === 'Enter') guardar(); if (e.key === 'Escape') setEditando(false); }} style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 13, fontFamily: 'var(--font-mono)', color: esDuplicado ? 'var(--red)' : '#085041' }} />
-          <button onClick={guardar} disabled={loading || esDuplicado} style={{ fontSize: 12, color: '#0F6E56', display: 'flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, cursor: (loading || esDuplicado) ? 'not-allowed' : 'pointer', background: esDuplicado ? 'var(--bg-3)' : '#9FE1CB', border: 'none', fontWeight: 600, opacity: esDuplicado ? 0.6 : 1 }}>
+          <button onClick={guardar} disabled={loading || esDuplicado || (v && !v.valido)} style={{ fontSize: 12, color: '#0F6E56', display: 'flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 6, cursor: (loading || esDuplicado) ? 'not-allowed' : 'pointer', background: esDuplicado ? 'var(--bg-3)' : '#9FE1CB', border: 'none', fontWeight: 600, opacity: esDuplicado ? 0.6 : 1 }}>
             <Check size={13} /> {loading ? '...' : 'Guardar'}
           </button>
           <button onClick={() => { setValor(onu.codigo_pon); setEditando(false); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#0F6E56', padding: 4 }}>
@@ -516,6 +520,7 @@ function OnuEditRow({ onu, onSave, codigosExistentes = [] }) {
         Ese código ya está registrado en otra ONU.
       </span>
     )}
+    {editando && <AvisoCodigoOnu valor={valor} productoId={onu.producto_id} onUsar={setValor} />}
     </div>
   );
 }
@@ -663,7 +668,7 @@ export default function AdminAlmacenInventario() {
         setModal(null);
       } else {
         toast.error(
-          `${exitosos.length} registrada${exitosos.length !== 1 ? 's' : ''}, ${fallidos.length} con error (código repetido o inválido). Corrige y vuelve a intentar.`
+          `${exitosos.length} registrada${exitosos.length !== 1 ? 's' : ''}, ${fallidos.length} con error (${fallidos[0].resultado.reason?.response?.data?.error || 'código repetido o inválido'}). Corrige y vuelve a intentar.`
         );
         // Solo dejar en el formulario los que fallaron — los que sí se
         // registraron no se vuelven a mandar en el siguiente intento.
@@ -672,6 +677,10 @@ export default function AdminAlmacenInventario() {
     },
     onError: e => toast.error(e.response?.data?.error || 'No se pudo registrar la ONU'),
   });
+
+  // Validación en vivo de los códigos a registrar (reglas por modelo)
+  const validarCodigoNuevo = useValidadorOnu(onuForm.producto_id);
+  const hayCodigosInvalidos = (onuForm.codigos_pon || []).some(c => c.trim() && validarCodigoNuevo(c)?.valido === false);
 
   const onusSalidaDirectaQ = useQuery({
     queryKey: ['onus-salida-directa', sedeId],
@@ -1150,16 +1159,18 @@ export default function AdminAlmacenInventario() {
                       {sinCodigo > 0 && (
                         <div style={{ borderTop: conCodigo.length > 0 ? '0.5px solid var(--border)' : 'none', paddingTop: conCodigo.length > 0 ? 16 : 0 }}>
                           <p style={{ margin: '0 0 8px', fontSize: 11, fontWeight: 700, color: 'var(--txt-3)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Sin código — ingresar ({sinCodigo} pendientes)</p>
+                          <AvisoCodigoOnu productoId={onuForm.producto_id} soloFormato />
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                             {(onuForm.codigos_pon || ['']).map((cod, idx) => {
                               const codLimpio = cod.trim().toUpperCase();
                               const esDup = codLimpio !== '' && codigosDuplicados.includes(codLimpio);
                               return (
-                              <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} onBlur={() => { const n = validarCodigoNuevo(cod)?.normalizado; if (n && n !== cod) setOnuForm(f => { const next = [...(f.codigos_pon || [''])]; next[idx] = n; return { ...f, codigos_pon: next }; }); }}>
                                 <span style={{ fontSize: 12, color: 'var(--txt-3)', fontFamily: 'var(--font-mono)', width: 20, textAlign: 'right', flexShrink: 0 }}>{idx + 1}</span>
                                 <input value={cod} onChange={e => { const next = [...(onuForm.codigos_pon || [''])]; next[idx] = e.target.value.toUpperCase(); setOnuForm({ ...onuForm, codigos_pon: next }); }} placeholder="PON-SN" style={{ flex: 1, height: 36, border: esDup ? '1px solid var(--red)' : '0.5px solid var(--border)', borderRadius: 8, padding: '0 10px', background: esDup ? 'var(--red-bg)' : 'var(--bg-2)', color: esDup ? 'var(--red)' : 'var(--txt)', fontSize: 13, fontFamily: 'var(--font-mono)', outline: 'none' }} />
                                 {esDup && <span style={{ fontSize: 10, color: 'var(--red)', flexShrink: 0 }}>duplicado</span>}
                                 {(onuForm.codigos_pon?.length || 1) > 1 && <button onClick={() => setOnuForm({ ...onuForm, codigos_pon: (onuForm.codigos_pon || ['']).filter((_, i) => i !== idx) })} style={{ width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--txt-3)', flexShrink: 0 }}><X size={15} /></button>}
+                                <AvisoCodigoOnu valor={cod} productoId={onuForm.producto_id} compacto onUsar={s => setOnuForm(f => { const next = [...(f.codigos_pon || [''])]; next[idx] = s; return { ...f, codigos_pon: next }; })} />
                               </div>
                               );
                             })}
@@ -1185,7 +1196,7 @@ export default function AdminAlmacenInventario() {
                         <span style={{ fontSize: 12, color: 'var(--txt-3)' }}>{nuevosListos > 0 ? `${nuevosListos} código${nuevosListos !== 1 ? 's' : ''} listo${nuevosListos !== 1 ? 's' : ''}` : 'Completa al menos un código'}</span>
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button onClick={() => setModal(null)} style={{ padding: '0 16px', height: 36, fontSize: 13, cursor: 'pointer', borderRadius: 8, background: 'none', border: '0.5px solid var(--border)', color: 'var(--txt-3)' }}>Cancelar</button>
-                          <button onClick={() => registrarOnuM.mutate()} disabled={nuevosListos === 0 || codigosDuplicados.length > 0 || registrarOnuM.isPending} style={{ padding: '0 16px', height: 36, fontSize: 13, cursor: (nuevosListos === 0 || codigosDuplicados.length > 0) ? 'not-allowed' : 'pointer', borderRadius: 8, background: (nuevosListos > 0 && codigosDuplicados.length === 0) ? 'var(--txt)' : 'var(--bg-3)', color: (nuevosListos > 0 && codigosDuplicados.length === 0) ? 'var(--bg)' : 'var(--txt-3)', border: 'none', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, opacity: registrarOnuM.isPending ? 0.6 : 1 }}>
+                          <button onClick={() => registrarOnuM.mutate()} disabled={nuevosListos === 0 || codigosDuplicados.length > 0 || hayCodigosInvalidos || registrarOnuM.isPending} style={{ padding: '0 16px', height: 36, fontSize: 13, cursor: (nuevosListos === 0 || codigosDuplicados.length > 0 || hayCodigosInvalidos) ? 'not-allowed' : 'pointer', borderRadius: 8, background: (nuevosListos > 0 && codigosDuplicados.length === 0) ? 'var(--txt)' : 'var(--bg-3)', color: (nuevosListos > 0 && codigosDuplicados.length === 0) ? 'var(--bg)' : 'var(--txt-3)', border: 'none', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, opacity: registrarOnuM.isPending ? 0.6 : 1 }}>
                             <Check size={14} /> Registrar {nuevosListos > 0 ? `${nuevosListos} ONU${nuevosListos !== 1 ? 's' : ''}` : 'ONUs'}
                           </button>
                         </div>

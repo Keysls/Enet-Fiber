@@ -4,6 +4,9 @@ import { useQuery } from '@tanstack/react-query';
 import { stockApi } from '../../services/api';
 import { LayoutDashboard, ClipboardList, Contact, Users, BarChart2, Map, Package, UserCog, Wifi, ArrowDownToLine, HardHat, ScanSearch, Eye } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
+import { AdornoLogo, ArbolMenu, Segura } from '../Navidad';
+import { iconoNavideno } from '../iconosNavidad';
+import { useNavidad } from '../../hooks/useNavidad';
 import { esSupervisor as esRolSupervisor, esGerente as esRolGerente, rutaPermitida } from '../../utils/permisos';
 
 const NAV_PRINCIPAL = [
@@ -169,17 +172,20 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
 
         {/* ── Header ── */}
         <div style={{ ...S.header, justifyContent: colapsado ? 'center' : 'flex-start' }}>
-          <div style={S.logoWrap}>
-            <img
-              src="/logo-e.png"
-              alt="Enet"
-              style={{ width: 22, height: 22, objectFit: 'contain' }}
-              onError={e => {
-                e.target.style.display = 'none';
-                e.target.parentNode.innerHTML =
-                  '<span style="font-size:15px;font-weight:900;color:#2563EB">E</span>';
-              }}
-            />
+          <div style={{ position: 'relative', flexShrink: 0, isolation: 'isolate' }}>
+            <div style={S.logoWrap}>
+              <img
+                src="/logo-e.png"
+                alt="Enet"
+                style={{ width: 22, height: 22, objectFit: 'contain' }}
+                onError={e => {
+                  e.target.style.display = 'none';
+                  e.target.parentNode.innerHTML =
+                    '<span style="font-size:15px;font-weight:900;color:#2563EB">E</span>';
+                }}
+              />
+            </div>
+            <Segura><AdornoLogo size={32} /></Segura>
           </div>
           {!colapsado && (
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -239,12 +245,15 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
           )}
 
         </nav>
+        <Segura><ArbolMenu colapsado={colapsado} /></Segura>
       </aside>
     </>
   );
 }
 
 function NavItem({ to, label, Icon, active, badge, colapsado, esMovil, onCerrar }) {
+  const { activo: navActivo, intensidad: navInt } = useNavidad();
+  const iconoNav = navActivo && navInt !== 'sutil' ? iconoNavideno(to) : null;
   const activeStyle   = { ...S.itemBase, ...S.itemActive,   justifyContent: colapsado ? 'center' : 'flex-start', position: 'relative' };
   const inactiveStyle = { ...S.itemBase, ...S.itemInactive, justifyContent: colapsado ? 'center' : 'flex-start', position: 'relative' };
   const textoBadge = badge > 99 ? '99+' : String(badge);
@@ -257,6 +266,7 @@ function NavItem({ to, label, Icon, active, badge, colapsado, esMovil, onCerrar 
   return (
     <NavLink
       to={to}
+      className={active ? 'nav-activo' : undefined}
       onClick={() => { if (esMovil) onCerrar(); }}
       title={colapsado ? label : undefined}
       style={active ? activeStyle : inactiveStyle}
@@ -273,7 +283,7 @@ function NavItem({ to, label, Icon, active, badge, colapsado, esMovil, onCerrar 
         }
       }}
     >
-      <Icon size={17} style={{ flexShrink: 0 }} />
+      {iconoNav ? <img src={iconoNav} alt="" width="19" height="19" style={{ flexShrink: 0 }} /> : <Icon size={17} style={{ flexShrink: 0 }} />}
       {!colapsado && <span style={{ flex: 1 }}>{label}</span>}
       {badge > 0 && (
         <span
