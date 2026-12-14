@@ -1,0 +1,67 @@
+// src/controllers/olt/snmp.controller.js
+// Endpoints de monitoreo SNMP (solo lectura). Nunca devuelve la comunidad ni la contraseña.
+
+const prisma  = require('../../utils/prisma');
+const service = require('./snmp.service');
+const { familiaDeModelo } = require('./snmp.perfiles');
+
+// Carga la OLT respetando la sede del ADMIN (igual que ctrl.listar)
+const cargarOlt = async (req, res) => {
+  const { rol, sedeId } = req.usuario;
+  const olt = await prisma.olt.findUnique({ where: { id: req.params.id }, include: { modelo: true } });
+  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId)) {
+    res.status(404).json({ error: 'OLT no encontrada' });
+    return null;
+  }
+  return olt;
+};
+
+const responderError = (err, res, next) => {
+  if (err && err.codigo) return res.status(err.status || 500).json({ error: err.message, codigo: err.codigo });
+  next(err);
+};
+
+// GET /api/olt/snmp/olts
+const listarOlts = async (req, res, next) => {
+  try {
+    const { rol, sedeId } = req.usuario;
+    const olts = await prisma.olt.findMany({
+      where:   { activo: true, ...(rol === 'ADMIN' ? { sedeId } : {}) },
+      include: { modelo: true, sede: { select: { id: true, nombre: true } } },
+      orderBy: { nombre: 'asc' },
+    });
+    res.json(olts.map(o => ({
+      id: o.id, nombre: o.nombre, modelo: o.modelo?.nombre || null,
+      familia: familiaDeModelo(o.modelo?.nombre), sede: o.sede,
+    })));
+  } catch (err) { next(err); }
+};
+
+// GET /api/olt/:id/snmp/test
+const probar = async (req, res, next) => {
+  try {
+    const olt = await cargarOlt(req, res); if (!olt) return;
+    res.json(await service.probar(olt));
+  } catch (err) { responderError(err, res, next); }
+};
+
+// GET /api/olt/:id/snmp/arbol?refrescar=1
+const arbol = async (req, res, next) => {
+  try {
+    const olt = await cargarOlt(req, res); if (!olt) return;
+    res.json(await service.leerArbol(olt, { refrescar: req.query.refrescar === '1' }));
+  } catch (err) { responderError(err, res, next); }
+};
+
+// GET /api/olt/:id/snmp/onu/:slot/:puerto/:onuId
+const detalleOnu = async (req, res, next) => {
+  try {
+    const olt = await cargarOlt(req, res); if (!olt) return;
+    const { slot, puerto, onuId } = req.params;
+    const d = await service.detalleOnu(olt, slot, puerto, onuId, { refrescar: req.query.refrescar === '1' });
+    if (!d) return res.status(404).json({ error: 'ONU no encontrada' });
+    res.json(d);
+  } catch (err) { responderError(err, res, next); }
+};
+
+module.exports = { listarOlts, probar, arbol, detalleOnu };

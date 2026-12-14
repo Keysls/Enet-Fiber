@@ -37,6 +37,7 @@
     "morgan": "1.10.1",
     "multer": "2.1.1",
     "mysql2": "^3.22.5",
+    "net-snmp": "^3.29.3",
     "node-ssh": "13.2.1",
     "nodemailer": "^9.0.1",
     "pdf-parse": "1.1.1",

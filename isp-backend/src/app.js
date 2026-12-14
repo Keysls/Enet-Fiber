@@ -193,6 +193,10 @@ app.listen(PORT, () => {
 
   // Sincronización automática con Siscadre (SISCADRE_AUTO=off la apaga)
   require('./jobs/siscadreAuto').iniciarSiscadreAuto();
+
+  // Monitoreo de caídas de ONUs: lectura de respaldo (MONITOREO_OLT) y receptor de traps (SNMP_TRAPS)
+  require('./jobs/monitoreoOlt').iniciarMonitoreoOlt();
+  require('./jobs/snmpTraps').iniciarSnmpTraps().catch(e => console.error('[snmp-traps]', e.message));
 });
 
 module.exports = app;

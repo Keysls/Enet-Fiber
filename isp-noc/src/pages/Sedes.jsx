@@ -454,7 +454,9 @@ function ModalTest({ open, onClose, olt }) {
     return                        { bg: 'rgba(220,38,38,0.06)',   border: 'rgba(220,38,38,0.2)',   color: '#DC2626' };
   };
 
-  const getIcono = (success) => {
+  const AMBAR = { bg: 'rgba(217,119,6,0.08)', border: 'rgba(217,119,6,0.3)', color: '#D97706' };
+  const getIcono = (success, r) => {
+    if (r?.estado === 'vista_limitada') return <span style={{ fontSize: 14, fontWeight: 700, color: '#D97706' }}>!</span>;
     if (success === null) return <span style={{ fontSize: 14, color: '#64748B' }}>—</span>;
     if (success === true) return <CheckCircle size={15} color="#16A34A"/>;
     return <XCircle size={15} color="#DC2626"/>;
@@ -474,14 +476,14 @@ function ModalTest({ open, onClose, olt }) {
       ) : resultado && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {resultadosFiltrados.map((r, i) => {
-            const s = getEstilo(r.success);
+            const s = r.estado === 'vista_limitada' ? AMBAR : getEstilo(r.success);
             return (
               <div key={i} style={{
                 display: 'flex', alignItems: 'center', gap: 12,
                 padding: '10px 14px', borderRadius: 10,
                 background: s.bg, border: `1px solid ${s.border}`,
               }}>
-                {getIcono(r.success)}
+                {getIcono(r.success, r)}
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: s.color }}>{r.protocol}</div>
                   <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>{r.message}</div>

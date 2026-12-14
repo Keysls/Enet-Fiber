@@ -991,6 +991,7 @@ enum TipoNotificacion {
   ENVIO_PENDIENTE_RECEPCION
   STOCK_BAJO
   STOCK_CRITICO
+  OLT_ALERTA
 }
 
 enum TipoServicioSiscadre {
@@ -1075,4 +1076,84 @@ model ConfigSistema {
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(3)
 
   @@map("config_sistema")
+}
+
+// ─── Monitoreo de caídas de ONUs por SNMP (traps + lectura de respaldo) ───
+model OnuEstadoActual {
+  oltId         String   @map("olt_id")
+  puerto        String   @db.VarChar(20)
+  onuId         Int      @map("onu_id")
+  serie         String?  @db.VarChar(40)
+  nombre        String?  @db.VarChar(200)
+  estado        String   @db.VarChar(30)
+  desde         DateTime @default(now()) @db.Timestamp(3)
+  actualizadoEn DateTime @default(now()) @map("actualizado_en") @db.Timestamp(3)
+
+  @@id([oltId, puerto, onuId])
+  @@map("onu_estado_actual")
+}
+
+model OnuEvento {
+  id             Int      @id @default(autoincrement())
+  oltId          String   @map("olt_id")
+  puerto         String   @db.VarChar(20)
+  onuId          Int      @map("onu_id")
+  serie          String?  @db.VarChar(40)
+  nombre         String?  @db.VarChar(200)
+  estadoAnterior String?  @map("estado_anterior") @db.VarChar(30)
+  estadoNuevo    String   @map("estado_nuevo") @db.VarChar(30)
+  ocurridoEn     DateTime @default(now()) @map("ocurrido_en") @db.Timestamp(3)
+  origen         String   @default("lectura") @db.VarChar(10)
+
+  @@index([oltId, puerto, onuId, ocurridoEn], map: "onu_eventos_onu_idx")
+  @@index([ocurridoEn], map: "onu_eventos_fecha_idx")
+  @@map("onu_eventos")
+}
+
+model OltLecturaResumen {
+  id        Int      @id @default(autoincrement())
+  oltId     String   @map("olt_id")
+  puerto    String   @db.VarChar(20)
+  leidoEn   DateTime @default(now()) @map("leido_en") @db.Timestamp(3)
+  total     Int      @default(0)
+  working   Int      @default(0)
+  los       Int      @default(0)
+  dyingGasp Int      @default(0) @map("dying_gasp")
+  offline   Int      @default(0)
+  otros     Int      @default(0)
+
+  @@index([oltId, leidoEn], map: "olt_lectura_resumen_olt_idx")
+  @@index([leidoEn], map: "olt_lectura_resumen_fecha_idx")
+  @@map("olt_lectura_resumen")
+}
+
+model OltAlerta {
+  id         String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  oltId      String    @map("olt_id")
+  tipo       String    @db.VarChar(30)
+  slot       Int?
+  puerto     String?   @db.VarChar(20)
+  cantidad   Int       @default(0)
+  detalle    Json?
+  mensaje    String
+  creadaEn   DateTime  @default(now()) @map("creada_en") @db.Timestamp(3)
+  resueltaEn DateTime? @map("resuelta_en") @db.Timestamp(3)
+  vistaPor   String?   @map("vista_por")
+  vistaEn    DateTime? @map("vista_en") @db.Timestamp(3)
+
+  @@index([oltId, resueltaEn], map: "olt_alertas_olt_idx")
+  @@index([creadaEn], map: "olt_alertas_fecha_idx")
+  @@map("olt_alertas")
+}
+
+model OltTrap {
+  id         Int      @id @default(autoincrement())
+  ipOrigen   String   @map("ip_origen") @db.VarChar(45)
+  recibidoEn DateTime @default(now()) @map("recibido_en") @db.Timestamp(3)
+  oidTrap    String?  @map("oid_trap") @db.VarChar(200)
+  varbinds   Json?
+  oltIds     String[] @default([]) @map("olt_ids")
+
+  @@index([recibidoEn], map: "olt_traps_fecha_idx")
+  @@map("olt_traps")
 }

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
+import AvisoAlertasOlt from './AvisoAlertasOlt';
 import { useNavidadClase, useNavidad } from '../../hooks/useNavidad';
 import { PapaNoel, PapaEsquina, Nieve, Segura, PreguntaNavidad } from '../Navidad';
 
@@ -57,6 +58,7 @@ export default function Layout({ children }) {
       }}>
         {children}
       </main>
+      <AvisoAlertasOlt />
       <Segura>{navidad && nieveInterior && <Nieve ligera />}</Segura>
       <Segura><PapaEsquina /></Segura>
       <Segura><PreguntaNavidad /></Segura>

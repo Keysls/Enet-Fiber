@@ -152,6 +152,27 @@ export const oltApi = {
   actualizar:    (id, data) => api.put(`/olt/${id}`, data),
   eliminar:      (id)       => api.delete(`/olt/${id}`),
   test:          (id)       => api.post(`/olt/${id}/test`),
+  // SNMP (solo lectura)
+  snmpOlts:      ()         => api.get('/olt/snmp/olts'),
+  snmpTest:      (id)       => api.get(`/olt/${id}/snmp/test`),
+  snmpArbol:     (id, refrescar = false) => api.get(`/olt/${id}/snmp/arbol`, { params: refrescar ? { refrescar: 1 } : {}, timeout: 60000 }),
+  snmpOnu:       (id, slot, puerto, onuId) => api.get(`/olt/${id}/snmp/onu/${slot}/${puerto}/${onuId}`),
+};
+
+// Monitoreo de caídas de ONUs (alertas, historial, gráficos) — datos propios del backend, no consultan la OLT
+export const monitoreoApi = {
+  config:        ()         => api.get('/olt/monitoreo/config'),
+  guardarConfig: (data)     => api.put('/olt/monitoreo/config', data),
+  alertas:       (params)   => api.get('/olt/monitoreo/alertas', { params }),
+  resumen:       ()         => api.get('/olt/monitoreo/alertas/resumen'),
+  marcarVista:   (id)       => api.patch(`/olt/monitoreo/alertas/${id}/vista`),
+  resolver:      (id)       => api.patch(`/olt/monitoreo/alertas/${id}/resolver`),
+  eventos:       (oltId, params) => api.get(`/olt/${oltId}/monitoreo/eventos`, { params }),
+  historialOnu:  (oltId, slot, puerto, onuId, dias) => api.get(`/olt/${oltId}/monitoreo/onu/${slot}/${puerto}/${onuId}/historial`, { params: { dias } }),
+  estadoActual:  (oltId)    => api.get(`/olt/${oltId}/monitoreo/estado-actual`),
+  caidas:        (oltId, params) => api.get(`/olt/${oltId}/monitoreo/caidas`, { params }),
+  graficos:      (oltId, params) => api.get(`/olt/${oltId}/monitoreo/graficos`, { params }),
+  leerAhora:     (oltId)    => api.post(`/olt/${oltId}/monitoreo/leer-ahora`, null, { timeout: 90000 }),
 };
 
 export const equiposCabeceraApi = {

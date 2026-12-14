@@ -4,6 +4,8 @@ const router       = require('express').Router();
 const ctrl         = require('../../controllers/olt/olt.controller');
 const onuCtrl      = require('../../controllers/onu.controller');
 const fabricantes  = require('../../controllers/olt/fabricantes.controller');
+const snmpCtrl     = require('../../controllers/olt/snmp.controller');
+const monCtrl      = require('../../controllers/olt/monitoreo.controller');
 const { authMiddleware, requireRol } = require('../../middleware/auth.middleware');
 
 router.use(authMiddleware);
@@ -17,6 +19,30 @@ router.get('/next-id',           requireRol('SUPERADMIN', 'OPERADOR_NOC'), onuCt
 router.post('/autorizar',        requireRol('SUPERADMIN', 'OPERADOR_NOC'), onuCtrl.autorizar);
 router.get('/tcont/:oltId',      requireRol('SUPERADMIN', 'OPERADOR_NOC'), onuCtrl.tcontPerfiles);
 router.get('/onutype/:oltId',    requireRol('SUPERADMIN', 'OPERADOR_NOC'), onuCtrl.onuTypes);
+
+// ── Monitoreo SNMP (solo lectura) ─────────────────────────────
+const rolesSnmp = requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC');
+router.get('/snmp/olts',                          rolesSnmp, snmpCtrl.listarOlts);
+router.get('/:id/snmp/test',                      rolesSnmp, snmpCtrl.probar);
+router.get('/:id/snmp/arbol',                     rolesSnmp, snmpCtrl.arbol);
+router.get('/:id/snmp/onu/:slot/:puerto/:onuId',  rolesSnmp, snmpCtrl.detalleOnu);
+
+// ── Monitoreo de caídas de ONUs (alertas, eventos, historial, gráficos) ──
+// Rutas fijas antes de las genéricas /:id.
+const rolesMon  = requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'); // ADMIN solo ve su sede
+const rolesNoc  = requireRol('SUPERADMIN', 'OPERADOR_NOC');
+router.get('/monitoreo/config',                   rolesNoc, monCtrl.obtenerConfig);
+router.put('/monitoreo/config',                   requireRol('SUPERADMIN'), monCtrl.guardarConfig);
+router.get('/monitoreo/alertas/resumen',          rolesMon, monCtrl.resumenAlertas);
+router.get('/monitoreo/alertas',                  rolesMon, monCtrl.listarAlertas);
+router.patch('/monitoreo/alertas/:id/vista',      rolesNoc, monCtrl.marcarVista);
+router.patch('/monitoreo/alertas/:id/resolver',   rolesNoc, monCtrl.resolverAlerta);
+router.get('/:id/monitoreo/eventos',              rolesMon, monCtrl.eventos);
+router.get('/:id/monitoreo/onu/:slot/:puerto/:onuId/historial', rolesMon, monCtrl.historialOnu);
+router.get('/:id/monitoreo/estado-actual',       rolesMon, monCtrl.estadoActual);
+router.get('/:id/monitoreo/caidas',              rolesMon, monCtrl.caidas);
+router.get('/:id/monitoreo/graficos',             rolesMon, monCtrl.graficos);
+router.post('/:id/monitoreo/leer-ahora',          rolesNoc, monCtrl.leerAhora);
 
 // ── CRUD OLTs ─────────────────────────────────────────────────
 router.get('/',             requireRol('SUPERADMIN', 'ADMIN'), ctrl.listar);

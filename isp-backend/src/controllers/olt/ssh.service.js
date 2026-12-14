@@ -3,6 +3,7 @@
 
 const { Client: SshClient } = require('ssh2');
 const net = require('net');
+const snmpService = require('./snmp.service');
 
 // ── Algoritmos exactos confirmados por negociación con ZTE C300/C600 ──
 const ZTE_ALGORITHMS = {
@@ -238,8 +239,17 @@ const testConexionOlt = async (olt) => {
     }
   }
 
-  // SNMP es UDP — no testeable con TCP probe
-  const snmp = { success: null, protocol: 'SNMP', message: 'UDP — no testeable por TCP', latency: 0 };
+  // SNMP (UDP): prueba real con GET de sysDescr/sysName. No afecta el estado 'Conectado'.
+  const rSnmp = await snmpService.probar(olt);
+  const snmp = {
+    success:  rSnmp.estado === 'ok' ? true : rSnmp.estado === 'vista_limitada' ? null : false,
+    protocol: 'SNMP',
+    message:  rSnmp.sysName ? `${rSnmp.mensaje} (${rSnmp.sysName})` : rSnmp.mensaje,
+    latency:  rSnmp.latenciaMs,
+    estado:   rSnmp.estado,
+    sysName:  rSnmp.sysName,
+    sysDescr: rSnmp.sysDescr,
+  };
 
   const conectado = sshAuth.success || telnetAuth.success;
   return {

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, LogOut, Menu, PanelLeft, Bell, BellOff, MapPin, Wifi, Clock, Check, CheckCheck, Shield, Key } from 'lucide-react';
+import { ChevronDown, LogOut, Menu, PanelLeft, Bell, BellOff, MapPin, Wifi, Clock, Check, CheckCheck, Shield, Key, Siren } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
 import { useNavidad, useModoNavidad } from '../../hooks/useNavidad';
 import { CampanaNavidad, CuentaRegresiva, AdornoLogoVista, Segura } from '../Navidad';
@@ -13,6 +13,8 @@ const TITULOS = {
   '/seguimiento':        'Seguimiento',
   '/clientes':           'Clientes',
   '/onus-pendientes':    'ONUs Pendientes',
+  '/monitoreo-olt':      'Monitoreo OLT',
+  '/alertas-olt':        'Alertas OLT',
   '/sedes':              'Sedes',
   '/usuarios':           'Usuarios',
   '/perfil':             'Mi Perfil',
@@ -287,7 +289,9 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
                     {notificaciones.map(n => {
                       const cfg = n.tipo === 'ONU_ERROR_OLT'
                         ? { color: '#DC2626', Icon: Wifi }
-                        : { color: '#D97706', Icon: Clock };
+                        : n.tipo === 'OLT_ALERTA'
+                          ? { color: '#B91C1C', Icon: Siren }
+                          : { color: '#D97706', Icon: Clock };
                       return (
                         <div key={n.id}
                           style={{
@@ -304,7 +308,7 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
                             <cfg.Icon size={15} color={cfg.color}/>
                           </div>
                           <div
-                            onClick={() => { setShowNotis(false); navigate(n.link); }}
+                            onClick={() => { setShowNotis(false); navigate(n.tipo === 'OLT_ALERTA' ? '/alertas-olt' : n.link); }}
                             style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
                             <div style={{ fontSize: 12, fontWeight: 600, color: '#0D1B2A' }}>
                               {n.titulo}

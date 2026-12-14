@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Activity, ClipboardList, Users, GitBranch,
-  MapPin, Wifi, Contact, LayoutDashboard,
+  MapPin, Wifi, Contact, LayoutDashboard, Router, Siren,
   Package, BookOpen, BarChart2, LogOut, Shield, Settings, ScanSearch, Map, Tag,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
+import { useResumenAlertasOlt } from '../../hooks/useResumenAlertasOlt';
 import { AdornoLogo, ArbolMenu, Segura } from '../Navidad';
 import { iconoNavideno } from '../iconosNavidad';
 import { useNavidad } from '../../hooks/useNavidad';
@@ -178,6 +179,7 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
   const usuario      = useAuthStore(s => s.usuario);
   const loc          = useLocation();
   const esSuperAdmin = usuario?.rol === 'SUPERADMIN';
+  const { data: resumenOlt } = useResumenAlertasOlt();
 
   const NAV_BASE = [
     { to: '/',                label: 'Monitor',         icon: Activity      },
@@ -186,6 +188,11 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
     { to: '/clientes',        label: 'Clientes',        icon: Contact       },
     { to: '/mapa',            label: 'Mapa',            icon: Map           },
     { to: '/onus-pendientes', label: 'ONUs Pendientes', icon: Wifi          },
+    ...(['SUPERADMIN', 'OPERADOR_NOC'].includes(usuario?.rol)
+      ? [
+        { to: '/monitoreo-olt', label: 'Monitoreo OLT', icon: Router },
+        { to: '/alertas-olt',   label: 'Alertas OLT',   icon: Siren, badge: resumenOlt?.activas || 0 },
+      ] : []),
   ];
 
   const NAV_ALMACEN = [
@@ -266,8 +273,8 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
             ? <div style={S.sectionLabel}>Operaciones</div>
             : <div style={S.sectionDivider}/>
           }
-          {NAV_BASE.map(({ to, label, icon: Icon }) => (
-            <NavItem key={to} to={to} label={label} Icon={Icon}
+          {NAV_BASE.map(({ to, label, icon: Icon, badge }) => (
+            <NavItem key={to} to={to} label={label} Icon={Icon} badge={badge}
               active={isActive(to)} colapsado={colapsado}
               esMovil={esMovil} onCerrar={onCerrar}/>
           ))}
@@ -303,11 +310,11 @@ export default function Sidebar({ esMovil, abierto, colapsado, onCerrar }) {
 }
 
 // ─── NavItem ─────────────────────────────────────────────────────────────────
-function NavItem({ to, label, Icon, active, colapsado, esMovil, onCerrar }) {
+function NavItem({ to, label, Icon, active, colapsado, esMovil, onCerrar, badge }) {
   const { activo: navActivo, intensidad: navInt } = useNavidad();
   const iconoNav = navActivo && navInt !== 'sutil' ? iconoNavideno(to) : null;
-  const activeStyle   = { ...S.itemBase, ...S.itemActive,   justifyContent: colapsado ? 'center' : 'flex-start' };
-  const inactiveStyle = { ...S.itemBase, ...S.itemInactive, justifyContent: colapsado ? 'center' : 'flex-start' };
+  const activeStyle   = { position: 'relative', ...S.itemBase, ...S.itemActive,   justifyContent: colapsado ? 'center' : 'flex-start' };
+  const inactiveStyle = { position: 'relative', ...S.itemBase, ...S.itemInactive, justifyContent: colapsado ? 'center' : 'flex-start' };
 
   return (
     <NavLink
@@ -331,6 +338,13 @@ function NavItem({ to, label, Icon, active, colapsado, esMovil, onCerrar }) {
     >
       {iconoNav ? <img src={iconoNav} alt="" width="19" height="19" style={{ flexShrink: 0 }} /> : <Icon size={17} style={{ flexShrink: 0 }}/>}
       {!colapsado && <span>{label}</span>}
+      {badge > 0 && (
+        <span title={`${badge} alertas activas`} style={colapsado
+          ? { position: 'absolute', top: 4, right: 8, width: 8, height: 8, borderRadius: '50%', background: '#DC2626' }
+          : { marginLeft: 'auto', minWidth: 18, padding: '0 6px', borderRadius: 9, background: '#DC2626', color: '#fff', fontSize: 10, fontWeight: 700, textAlign: 'center', lineHeight: '18px' }} >
+          {colapsado ? null : badge}
+        </span>
+      )}
     </NavLink>
   );
 }

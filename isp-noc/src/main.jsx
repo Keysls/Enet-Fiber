@@ -22,6 +22,8 @@ import ConfigTiposOrden    from './pages/ConfigTiposOrden';
 import ReglasCodigoOnu     from './pages/ReglasCodigoOnu';
 import MapaPage            from './pages/Mapa';
 import ModoNavideno        from './pages/ModoNavideno';
+import AlertasOlt          from './pages/AlertasOlt';
+import MonitoreoOlt from './pages/MonitoreoOlt';
 // ── Almacén ──────────────────────────────────────────────────
 import AlmacenDashboard    from './pages/almacen/AlmacenDashboard';
 import AlmacenInventario   from './pages/almacen/AlmacenInventario';
@@ -38,6 +40,12 @@ const qc = new QueryClient({
 function ProtectedRoute({ children }) {
   const token = useAuthStore(s => s.token);
   return token ? children : <Navigate to="/login" replace />;
+}
+
+// Ruta para SUPERADMIN y OPERADOR_NOC
+function NocRoute({ children }) {
+  const usuario = useAuthStore(s => s.usuario);
+  return ['SUPERADMIN', 'OPERADOR_NOC'].includes(usuario?.rol) ? children : <Navigate to="/" replace />;
 }
 
 // Ruta solo para SUPERADMIN — redirige al monitor si no tiene permiso
@@ -63,6 +71,8 @@ function App() {
                 <Route path="/seguimiento/:id"    element={<OrdenDetallePage />}/>
                 <Route path="/onus-pendientes"    element={<OnusPendientesPage />} />
                 <Route path="/mapa"               element={<MapaPage />}        />
+                <Route path="/monitoreo-olt"      element={<NocRoute><MonitoreoOlt /></NocRoute>} />
+                <Route path="/alertas-olt"       element={<NocRoute><AlertasOlt /></NocRoute>} />
                 <Route path="/clientes"           element={<Clientes />}        />
                 <Route path="/clientes/:numero"   element={<ClienteDetalle />}  />
 
