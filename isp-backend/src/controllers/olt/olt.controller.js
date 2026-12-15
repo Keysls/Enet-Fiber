@@ -5,6 +5,7 @@ const { encrypt, decrypt, migrarSiLegacy } = require('./encryption');
 const { testConexionOlt }  = require('./ssh.service');
 const { buildComandosAutorizacion, parsearPuerto } = require('./zte.commands');
 const { runComandos } = require('./ssh.service');
+const compartidas = require('./olt.compartidas');
 
 const formatOlt = (olt) => {
   const { passwordHash, ...rest } = olt;
@@ -26,7 +27,7 @@ const listar = async (req, res, next) => {
   try {
     const { rol, sedeId } = req.usuario;
     const olts = await prisma.olt.findMany({
-      where:   rol === 'ADMIN' ? { sedeId } : {},
+      where:   rol === 'ADMIN' ? { sedeId, activo: true } : { activo: true },
       include: includeRelaciones,
       orderBy: { createdAt: 'desc' },
     });
@@ -42,7 +43,7 @@ const listarPorSede = async (req, res, next) => {
       return res.status(403).json({ error: 'No tienes acceso a esta sede' });
 
     const olts = await prisma.olt.findMany({
-      where:   { sedeId },
+      where:   { sedeId, activo: true },
       include: includeRelaciones,
       orderBy: { nombre: 'asc' },
     });
@@ -75,40 +76,60 @@ const crear = async (req, res, next) => {
     const sedeId = req.usuario.rol === 'ADMIN' ? req.usuario.sedeId : sedeIdBody;
     if (!sedeId) return res.status(400).json({ error: 'Se requiere una sede' });
 
-    // Verificar IP + puertoSsh duplicado
-    const existe = await prisma.olt.findFirst({
-      where: {
-        direccionIp: direccionIp.trim(),
-        puertoSsh:   Number(puertoSsh),
-        sedeId,
-      },
-    });
-    if (existe) return res.status(409).json({
-      error: `Ya existe una OLT con la IP ${direccionIp} y puerto SSH ${puertoSsh}`,
-    });
+    const ip = direccionIp.trim();
+    const datos = {
+      nombre:        nombre.trim(),
+      direccionIp:   ip,
+      fabricanteId:  Number(fabricanteId),
+      modeloId:      Number(modeloId),
+      usuario:       usuario.trim(),
+      passwordHash:  encrypt(contrasena),
+      puertoSnmp:    Number(puertoSnmp),
+      puertoSsh:     Number(puertoSsh),
+      puertoTelnet:  Number(puertoTelnet),
+      snmpCommunity: snmpCommunity.trim(),
+      sedeId,
+      estado:        'Desconectado',
+    };
 
-    const olt = await prisma.olt.create({
-      data: {
-        nombre:        nombre.trim(),
-        direccionIp:   direccionIp.trim(),
-        fabricanteId:  Number(fabricanteId),
-        modeloId:      Number(modeloId),
-        usuario:       usuario.trim(),
-        passwordHash:  encrypt(contrasena),
-        puertoSnmp:    Number(puertoSnmp),
-        puertoSsh:     Number(puertoSsh),
-        puertoTelnet:  Number(puertoTelnet),
-        snmpCommunity: snmpCommunity.trim(),
-        sedeId,
-        estado:        'Desconectado',
-      },
-      include: includeRelaciones,
+    // Duplicados por IP+puertoSsh o por nombre dentro de la sede
+    const choques = await prisma.olt.findMany({
+      where: { sedeId, OR: [
+        { direccionIp: ip, puertoSsh: datos.puertoSsh },
+        { nombre: datos.nombre },
+      ] },
     });
+    const activa = choques.find(o => o.activo);
+    if (activa) {
+      return res.status(409).json({
+        error: activa.direccionIp === ip && activa.puertoSsh === datos.puertoSsh
+          ? `Ya existe una OLT con la IP ${ip} y puerto SSH ${puertoSsh}`
+          : `Ya existe una OLT con el nombre "${datos.nombre}" en esta sede`,
+      });
+    }
+    if (choques.length > 1)
+      return res.status(409).json({ error: 'La IP/puerto y el nombre corresponden a distintas OLT desactivadas; usa otros datos' });
+
+    // Si choca con una OLT desactivada, se reactiva con los datos nuevos
+    const inactiva = choques[0];
+    let reactivada = false;
+    let olt;
+    if (inactiva) {
+      olt = await prisma.olt.update({
+        where: { id: inactiva.id },
+        data: { ...datos, activo: true },
+        include: includeRelaciones,
+      });
+      reactivada = true;
+    } else {
+      olt = await prisma.olt.create({ data: datos, include: includeRelaciones });
+    }
+    compartidas.invalidar();
 
     await prisma.logActividad.create({
       data: {
         usuarioId:  req.usuario.id,
-        accion:     'CREAR_OLT',
+        accion:     reactivada ? 'REACTIVAR_OLT' : 'CREAR_OLT',
         tabla:      'olts',
         registroId: olt.id,
         detalles:   { nombre, direccionIp, sedeId },
@@ -116,6 +137,8 @@ const crear = async (req, res, next) => {
       },
     });
 
+    if (reactivada)
+      return res.status(201).json({ ...formatOlt(olt), reactivada: true, mensaje: 'Se reactivó la OLT que estaba desactivada' });
     res.status(201).json(formatOlt(olt));
   } catch (err) { next(err); }
 };
@@ -151,13 +174,23 @@ const actualizar = async (req, res, next) => {
         },
       });
       if (existe) return res.status(409).json({
-        error: `Ya existe una OLT con esa IP y puerto SSH`,
+        error: existe.activo
+          ? 'Ya existe una OLT con esa IP y puerto SSH'
+          : 'Esa IP y puerto SSH pertenecen a una OLT desactivada; crea la OLT de nuevo para reactivarla',
+      });
+    }
+    if (nombre && nombre.trim() !== oltActual.nombre) {
+      const mismoNombre = await prisma.olt.findFirst({
+        where: { nombre: nombre.trim(), sedeId: oltActual.sedeId, NOT: { id } },
+      });
+      if (mismoNombre) return res.status(409).json({
+        error: mismoNombre.activo
+          ? `Ya existe una OLT con el nombre "${nombre.trim()}" en esta sede`
+          : `El nombre "${nombre.trim()}" pertenece a una OLT desactivada; usa otro nombre`,
       });
     }
 
-    const olt = await prisma.olt.update({
-      where: { id },
-      data: {
+    const datosAct = {
         ...(nombre        && { nombre:        nombre.trim() }),
         ...(direccionIp   && { direccionIp:   direccionIp.trim() }),
         ...(fabricanteId  && { fabricanteId:  Number(fabricanteId) }),
@@ -168,9 +201,16 @@ const actualizar = async (req, res, next) => {
         ...(puertoSsh     && { puertoSsh:     Number(puertoSsh) }),
         ...(puertoTelnet  && { puertoTelnet:  Number(puertoTelnet) }),
         ...(snmpCommunity && { snmpCommunity: snmpCommunity.trim() }),
-      },
-      include: includeRelaciones,
+    };
+
+    // Si cambia la IP o el puerto SNMP de la canónica de un grupo, su monitoreo pasa al hermano más antiguo
+    const claveCambia = compartidas.claveFisica({ ...oltActual, ...(datosAct.direccionIp && { direccionIp: datosAct.direccionIp }), ...(datosAct.puertoSnmp && { puertoSnmp: datosAct.puertoSnmp }) })
+      !== compartidas.claveFisica(oltActual);
+    const olt = await prisma.$transaction(async (tx) => {
+      if (claveCambia) await compartidas.traspasarMonitoreo(tx, oltActual);
+      return tx.olt.update({ where: { id }, data: datosAct, include: includeRelaciones });
     });
+    compartidas.invalidar();
 
     res.json(formatOlt(olt));
   } catch (err) { next(err); }
@@ -186,7 +226,43 @@ const eliminar = async (req, res, next) => {
     if (req.usuario.rol === 'ADMIN' && olt.sedeId !== req.usuario.sedeId)
       return res.status(403).json({ error: 'No tienes acceso a esta OLT' });
 
-    await prisma.olt.delete({ where: { id } });
+    const instalaciones = await prisma.configOnu.count({ where: { oltId: id } });
+    if (instalaciones > 0) {
+      await prisma.$transaction(async (tx) => {
+        await compartidas.traspasarMonitoreo(tx, olt);
+        await tx.olt.update({ where: { id }, data: { activo: false } });
+      });
+      compartidas.invalidar();
+      await prisma.logActividad.create({
+        data: {
+          usuarioId: req.usuario.id, accion: 'DESACTIVAR_OLT', tabla: 'olts', registroId: id,
+          detalles: { nombre: olt.nombre, instalaciones }, ip: req.ip,
+        },
+      });
+      return res.json({
+        mensaje: `La OLT tiene ${instalaciones} ${instalaciones === 1 ? 'instalación registrada' : 'instalaciones registradas'}: se desactivó y ya no aparecerá en las listas. Su historial se conserva.`,
+        desactivada: true,
+      });
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        await compartidas.traspasarMonitoreo(tx, olt);
+        await tx.olt.delete({ where: { id } });
+      });
+      compartidas.invalidar();
+    } catch (e) {
+      if (e.code === 'P2003') return res.status(409).json({
+        error: 'No se puede eliminar la OLT porque tiene datos relacionados',
+      });
+      throw e;
+    }
+    await prisma.logActividad.create({
+      data: {
+        usuarioId: req.usuario.id, accion: 'ELIMINAR_OLT', tabla: 'olts', registroId: id,
+        detalles: { nombre: olt.nombre }, ip: req.ip,
+      },
+    });
     res.json({ mensaje: 'OLT eliminada correctamente' });
   } catch (err) { next(err); }
 };

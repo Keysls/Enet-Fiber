@@ -105,7 +105,39 @@ const gruposActivos = async (oltsCompletas) => {
   return m;
 };
 
+// Si `olt` es la canónica de su grupo físico (activas con misma IP+puertoSnmp) y hay hermanos activos,
+// pasa su monitoreo (estado, eventos, resumen, alertas) al nuevo canónico (el hermano activo más antiguo).
+// `tx` es el cliente de una transacción; debe llamarse ANTES de borrar/desactivar/cambiar IP del registro.
+// Devuelve el id del nuevo canónico o null si no hizo falta traspasar.
+const traspasarMonitoreo = async (tx, olt) => {
+  if (olt.activo === false) return null;
+  const candidatas = await tx.olt.findMany({
+    where: { activo: true, puertoSnmp: olt.puertoSnmp },
+    select: { id: true, direccionIp: true, puertoSnmp: true, activo: true, createdAt: true },
+  });
+  const clave = claveFisica(olt);
+  const grupo = candidatas.filter(o => claveFisica(o) === clave);
+  const actual = oltCanonica(grupo);
+  if (!actual || actual.id !== olt.id) return null;
+  const nuevo = oltCanonica(grupo.filter(o => o.id !== olt.id));
+  if (!nuevo) return null;
+
+  const viejoId = olt.id, nuevoId = nuevo.id;
+  // Estado actual: si ya hay fila (puerto, onu_id) en el nuevo, queda la más reciente por actualizado_en
+  await tx.$executeRaw`DELETE FROM onu_estado_actual n USING onu_estado_actual v
+    WHERE n.olt_id = ${nuevoId} AND v.olt_id = ${viejoId} AND n.puerto = v.puerto AND n.onu_id = v.onu_id
+      AND v.actualizado_en > n.actualizado_en`;
+  await tx.$executeRaw`DELETE FROM onu_estado_actual v USING onu_estado_actual n
+    WHERE v.olt_id = ${viejoId} AND n.olt_id = ${nuevoId} AND n.puerto = v.puerto AND n.onu_id = v.onu_id`;
+  await tx.$executeRaw`UPDATE onu_estado_actual SET olt_id = ${nuevoId} WHERE olt_id = ${viejoId}`;
+  await tx.$executeRaw`UPDATE onu_eventos SET olt_id = ${nuevoId} WHERE olt_id = ${viejoId}`;
+  await tx.$executeRaw`UPDATE olt_lectura_resumen SET olt_id = ${nuevoId} WHERE olt_id = ${viejoId}`;
+  await tx.$executeRaw`UPDATE olt_alertas SET olt_id = ${nuevoId} WHERE olt_id = ${viejoId}`;
+  return nuevoId;
+};
+
 module.exports = {
+  traspasarMonitoreo,
   claveFisica, oltCanonica, agrupar, sedesDelGrupo, nombreConSedes, porAntiguedad,
   invalidar, resolver, canonicaDe, canonicasDe, gruposActivos, cargarMapa,
 };

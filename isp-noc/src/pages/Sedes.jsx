@@ -313,8 +313,8 @@ function ModalOlt({ open, onClose, sedeId, oltEditar }) {
         ? oltApi.actualizar(oltEditar.id, payload)
         : oltApi.crear(payload);
     },
-    onSuccess: () => {
-      toast.success(esEditar ? 'OLT actualizada' : 'OLT registrada correctamente');
+    onSuccess: (r) => {
+      toast.success(esEditar ? 'OLT actualizada' : (r?.data?.mensaje || 'OLT registrada correctamente'));
       qc.invalidateQueries(['olts', sedeId]);
       onClose();
     },
@@ -538,7 +538,12 @@ function OltsSection({ sedeId }) {
 
   const eliminarMut = useMutation({
     mutationFn: (id) => oltApi.eliminar(id),
-    onSuccess: () => { toast.success('OLT eliminada'); qc.invalidateQueries(['olts', sedeId]); },
+    onSuccess: (r) => {
+      const d = r?.data;
+      if (d?.desactivada) toast(d.mensaje, { icon: 'ℹ️', duration: 8000 });
+      else toast.success(d?.mensaje || 'OLT eliminada');
+      qc.invalidateQueries(['olts', sedeId]);
+    },
     onError:   e  => toast.error(e.response?.data?.error || 'Error'),
   });
 
