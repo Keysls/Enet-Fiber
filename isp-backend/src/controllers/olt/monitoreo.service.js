@@ -5,6 +5,7 @@
 const prisma  = require('../../utils/prisma');
 const snmp    = require('./snmp.service');
 const L       = require('./monitoreo.logica');
+const OC      = require('./olt.compartidas');
 
 const MIN_ENTRE_LECTURAS_MS = 60 * 1000;
 const TIPOS_TEXTO = {
@@ -81,12 +82,15 @@ const textoTelegram = (alerta, olt, sedeNombre) => {
 // La campana del NOC lee la tabla notificaciones (visible para SUPERADMIN y OPERADOR_NOC; el resto de roles excluye OLT_ALERTA).
 const notificarAlerta = async (alerta, olt) => {
   try {
-    const sedeNombre = olt.sede?.nombre
-      || (await prisma.sede.findUnique({ where: { id: olt.sedeId }, select: { nombre: true } }))?.nombre || '';
+    // OLT compartida entre sedes: una sola alerta, con el nombre de todas las sedes donde está registrada
+    const g = await OC.resolver(olt.id);
+    const sedeNombre = g.compartida ? g.sedes.map(x => x.nombre).filter(Boolean).join(', ')
+      : (olt.sede?.nombre || (await prisma.sede.findUnique({ where: { id: olt.sedeId }, select: { nombre: true } }))?.nombre || '');
+    const nombre = g.compartida ? OC.nombreConSedes(olt.nombre, g.sedes) : olt.nombre;
     await prisma.notificacion.create({
       data: {
         tipo:    'OLT_ALERTA',
-        titulo:  `${TIPOS_TEXTO[alerta.tipo] || alerta.tipo} - ${olt.nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`,
+        titulo:  `${TIPOS_TEXTO[alerta.tipo] || alerta.tipo} - ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`,
         detalle: alerta.mensaje,
         link:    '/monitoreo-olt',
         sedeId:  null,
@@ -98,11 +102,18 @@ const notificarAlerta = async (alerta, olt) => {
   }
 };
 
+// "OLT X (Sede A, Sede B)" si la OLT está registrada en varias sedes; si no, solo el nombre
+const nombreOlt = async (olt) => {
+  const g = await OC.resolver(olt.id);
+  return g.compartida ? OC.nombreConSedes(olt.nombre, g.sedes) : olt.nombre;
+};
+
 const notificarResuelta = async (alerta, olt, motivo) => {
   try {
-    const texto = `Resuelta: ${TIPOS_TEXTO[alerta.tipo] || alerta.tipo} en ${olt.nombre}${alerta.puerto ? ' ' + alerta.puerto : ''} (${motivo})`;
+    const nombre = await nombreOlt(olt);
+    const texto = `Resuelta: ${TIPOS_TEXTO[alerta.tipo] || alerta.tipo} en ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''} (${motivo})`;
     await prisma.notificacion.create({
-      data: { tipo: 'OLT_ALERTA', titulo: `Resuelta - ${olt.nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`, detalle: texto, link: '/monitoreo-olt', sedeId: null },
+      data: { tipo: 'OLT_ALERTA', titulo: `Resuelta - ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`, detalle: texto, link: '/monitoreo-olt', sedeId: null },
     });
     await enviarTelegram(`${texto}\nHora: ${horaPeru()} (Perú)`);
   } catch (e) {
@@ -126,7 +137,13 @@ const trozos = (arr, n) => { const o = []; for (let i = 0; i < arr.length; i += 
 
 // ── Procesar una lectura ──────────────────────────────────────
 // olt: con modelo y sede. lectura: salida de snmp.leerEstados. origen: 'trap' | 'lectura'.
-const procesarLectura = (olt, lectura, origen = 'lectura', { ahora = new Date() } = {}) => enSerie(olt.id, async () => {
+// Todo se guarda bajo la OLT canónica del grupo físico (una OLT en varias sedes se procesa una sola vez).
+const procesarLectura = async (oltEntrada, lectura, origen = 'lectura', { ahora = new Date() } = {}) => {
+  const olt = await OC.canonicaDe(oltEntrada);
+  return enSerie(olt.id, () => procesarCanonica(olt, lectura, origen, ahora));
+};
+
+const procesarCanonica = async (olt, lectura, origen, ahora) => {
   const cfg = await leerConfig();
   const resultado = { oltId: olt.id, baseline: false, eventos: 0, alertasNuevas: 0, alertasResueltas: 0, onus: lectura.onus.length };
 
@@ -194,7 +211,7 @@ const procesarLectura = (olt, lectura, origen = 'lectura', { ahora = new Date() 
       select: { puerto: true, onuId: true, estadoAnterior: true, estadoNuevo: true, ocurridoEn: true },
     });
     const abiertas = abiertasTodas.filter(x => x.tipo !== 'OLT_SIN_RESPUESTA');
-    const r = L.detectarAlertas({ oltNombre: olt.nombre, lectura, eventos: cmp.eventos, recientes, abiertas, cfg, primeraVez, ahora });
+    const r = L.detectarAlertas({ oltNombre: await nombreOlt(olt), lectura, eventos: cmp.eventos, recientes, abiertas, cfg, primeraVez, ahora });
     for (const c of r.crear) {
       const alerta = await prisma.oltAlerta.create({
         data: { oltId: olt.id, tipo: c.tipo, slot: c.slot, puerto: c.puerto, cantidad: c.cantidad, detalle: c.detalle, mensaje: c.mensaje, creadaEn: ahora },
@@ -212,10 +229,15 @@ const procesarLectura = (olt, lectura, origen = 'lectura', { ahora = new Date() 
     }
   }
   return resultado;
-});
+};
 
 // Una lectura fallida (timeout / sin respuesta). Solo las lecturas de respaldo cuentan para "OLT sin respuesta".
-const registrarFallo = (olt, origen, ahora = new Date()) => enSerie(olt.id, async () => {
+const registrarFallo = async (oltEntrada, origen, ahora = new Date()) => {
+  const olt = await OC.canonicaDe(oltEntrada);
+  return enSerie(olt.id, () => registrarFalloCanonica(olt, origen, ahora));
+};
+
+const registrarFalloCanonica = async (olt, origen, ahora) => {
   if (origen !== 'lectura') return { alerta: false };
   const n = (fallos.get(olt.id) || 0) + 1;
   fallos.set(olt.id, n);
@@ -225,17 +247,18 @@ const registrarFallo = (olt, origen, ahora = new Date()) => enSerie(olt.id, asyn
     data: {
       oltId: olt.id, tipo: 'OLT_SIN_RESPUESTA', cantidad: 0, creadaEn: ahora,
       detalle: { fallosConsecutivos: n },
-      mensaje: `La OLT ${olt.nombre} no responde por SNMP (${n} lecturas seguidas sin respuesta)`,
+      mensaje: `La OLT ${await nombreOlt(olt)} no responde por SNMP (${n} lecturas seguidas sin respuesta)`,
     },
   });
   await notificarAlerta(alerta, olt);
   return { alerta: true, fallos: n };
-});
+};
 
 // ── Leer + procesar (con límite de 1 lectura por minuto y OLT si se pide) ──
 const ultimaLectura = new Map(); // oltId → ms
 
-const leerYProcesar = async (olt, origen, { limitar = false, contarFallo = origen === 'lectura' } = {}) => {
+const leerYProcesar = async (oltEntrada, origen, { limitar = false, contarFallo = origen === 'lectura' } = {}) => {
+  const olt = await OC.canonicaDe(oltEntrada); // una sola lectura por OLT física, aunque esté en varias sedes
   const ahoraMs = Date.now();
   if (limitar && ahoraMs - (ultimaLectura.get(olt.id) || 0) < MIN_ENTRE_LECTURAS_MS) {
     return { omitida: true, motivo: 'Se leyó esta OLT hace menos de 1 minuto' };
@@ -256,7 +279,10 @@ const leerYProcesar = async (olt, origen, { limitar = false, contarFallo = orige
 const oltsMonitoreables = async () => {
   const P = require('./snmp.perfiles');
   const olts = await prisma.olt.findMany({ where: { activo: true }, include: { modelo: true, sede: { select: { id: true, nombre: true } } }, orderBy: { nombre: 'asc' } });
-  return olts.filter(o => { const f = P.familiaDeModelo(o.modelo?.nombre); return f && P.PERFILES[f].validado; });
+  // Una sola entrada por OLT física (la canónica del grupo): se lee y procesa una vez aunque esté en varias sedes
+  const canonicas = [...OC.agrupar(olts).values()].map(OC.oltCanonica).filter(Boolean)
+    .sort((a, b) => a.nombre.localeCompare(b.nombre));
+  return canonicas.filter(o => { const f = P.familiaDeModelo(o.modelo?.nombre); return f && P.PERFILES[f].validado; });
 };
 
 // ── Retención ─────────────────────────────────────────────────

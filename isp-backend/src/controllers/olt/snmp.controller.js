@@ -4,8 +4,10 @@
 const prisma  = require('../../utils/prisma');
 const service = require('./snmp.service');
 const { familiaDeModelo } = require('./snmp.perfiles');
+const OC = require('./olt.compartidas');
 
-// Carga la OLT respetando la sede del ADMIN (igual que ctrl.listar)
+// Carga la OLT respetando la sede del ADMIN (igual que ctrl.listar). Devuelve la OLT CANÓNICA de su grupo físico:
+// la misma OLT registrada en varias sedes comparte caché, lectura y datos guardados.
 const cargarOlt = async (req, res) => {
   const { rol, sedeId } = req.usuario;
   const olt = await prisma.olt.findUnique({ where: { id: req.params.id }, include: { modelo: true } });
@@ -13,7 +15,7 @@ const cargarOlt = async (req, res) => {
     res.status(404).json({ error: 'OLT no encontrada' });
     return null;
   }
-  return olt;
+  return OC.canonicaDe(olt);
 };
 
 const responderError = (err, res, next) => {
@@ -30,9 +32,12 @@ const listarOlts = async (req, res, next) => {
       include: { modelo: true, sede: { select: { id: true, nombre: true } } },
       orderBy: { nombre: 'asc' },
     });
-    res.json(olts.map(o => ({
+    // Cada sede ve su registro; canonicaId y sedesCompartidas dejan al front agrupar la OLT física
+    const info = await Promise.all(olts.map(o => OC.resolver(o.id)));
+    res.json(olts.map((o, i) => ({
       id: o.id, nombre: o.nombre, modelo: o.modelo?.nombre || null,
       familia: familiaDeModelo(o.modelo?.nombre), sede: o.sede,
+      canonicaId: info[i].canonicaId, sedesCompartidas: info[i].sedes,
     })));
   } catch (err) { next(err); }
 };

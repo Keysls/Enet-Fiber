@@ -6,6 +6,7 @@ const prisma  = require('../../utils/prisma');
 const svc     = require('./monitoreo.service');
 const L       = require('./monitoreo.logica');
 const C       = require('./monitoreo.caidas');
+const OC      = require('./olt.compartidas');
 const snmp    = require('./snmp.service');
 const { fechaDelPanel, inicioDiaPeru, finDiaPeru } = require('../../utils/fechaPeru');
 
@@ -16,25 +17,32 @@ const entero = (v, def, min, max) => { const n = parseInt(v, 10); return Number.
 const fecha = (v, fin = false) => { if (!v) return null; const d = fin ? finDiaPeru(v) : inicioDiaPeru(v); return d && !Number.isNaN(d.getTime()) ? d : null; };
 const nombreUsuario = (u) => [u.nombre, u.apellido].filter(Boolean).join(' ') || u.email || u.id;
 
-// Carga la OLT respetando la sede del ADMIN (igual que snmp.controller)
+// Carga la OLT respetando la sede del ADMIN (igual que snmp.controller). Devuelve la OLT CANÓNICA del grupo
+// físico: los datos de monitoreo (estados, eventos, alertas) se guardan una sola vez bajo ella.
 const cargarOlt = async (req, res) => {
   const { rol, sedeId } = req.usuario;
   const olt = await prisma.olt.findUnique({ where: { id: req.params.id }, include: { modelo: true, sede: { select: { id: true, nombre: true } } } });
   if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId)) { res.status(404).json({ error: 'OLT no encontrada' }); return null; }
-  return olt;
+  return OC.canonicaDe(olt);
 };
 
-// Filtro de OLTs permitidas (ADMIN: solo su sede)
+// Filtro de OLTs permitidas (ADMIN: las de su sede y todas las hermanas de la misma OLT física, porque
+// los datos viven bajo la canónica aunque esté registrada en otra sede)
 const filtroOlts = async (req) => {
   if (req.usuario.rol !== 'ADMIN') return null;
   const olts = await prisma.olt.findMany({ where: { sedeId: req.usuario.sedeId }, select: { id: true } });
-  return olts.map(o => o.id);
+  const grupos = await Promise.all(olts.map(o => OC.resolver(o.id)));
+  return [...new Set([...olts.map(o => o.id), ...grupos.flatMap(g => g.ids)])];
 };
 
-const formatearAlerta = (a, olts) => {
+// Todos los ids de la misma OLT física (para filtrar por un oltId pedido)
+const idsDelGrupo = async (oltId) => (await OC.resolver(oltId)).ids;
+
+const formatearAlerta = (a, olts, sedes = []) => {
   const o = olts.get(a.oltId);
   return {
-    id: a.id, oltId: a.oltId, oltNombre: o?.nombre || null, sedeId: o?.sedeId || null, sedeNombre: o?.sede?.nombre || null,
+    id: a.id, oltId: a.oltId, oltNombre: o?.nombre || null, sedeId: o?.sedeId || null,
+    sedeNombre: sedes.length > 1 ? sedes.map(s => s.nombre).join(', ') : (o?.sede?.nombre || null), sedes,
     tipo: a.tipo, slot: a.slot, puerto: a.puerto, cantidad: a.cantidad, detalle: a.detalle, mensaje: a.mensaje,
     creadaEn: a.creadaEn, resueltaEn: a.resueltaEn, activa: !a.resueltaEn, vistaPor: a.vistaPor, vistaEn: a.vistaEn,
   };
@@ -69,8 +77,8 @@ const listarAlertas = async (req, res, next) => {
     const desde = fecha(req.query.desde), hasta = fecha(req.query.hasta, true);
     const where = {
       ...(estado !== 'todas' && { resueltaEn: null }),
-      ...(oltId && { oltId }),
-      ...(permitidas && { oltId: oltId ? (permitidas.includes(oltId) ? oltId : '-') : { in: permitidas } }),
+      ...(oltId && { oltId: { in: await idsDelGrupo(oltId) } }),
+      ...(permitidas && { oltId: oltId ? { in: (await idsDelGrupo(oltId)).filter(i => permitidas.includes(i)) } : { in: permitidas } }),
       ...(TIPOS.includes(tipo) && { tipo }),
       ...((desde || hasta) && { creadaEn: { ...(desde && { gte: desde }), ...(hasta && { lte: hasta }) } }),
     };
@@ -79,7 +87,8 @@ const listarAlertas = async (req, res, next) => {
       prisma.oltAlerta.findMany({ where, orderBy: { creadaEn: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
     ]);
     const olts = await mapaOlts(filas.map(f => f.oltId));
-    res.json({ total, page, pageSize, items: filas.map(f => formatearAlerta(f, olts)) });
+    const sedes = new Map(await Promise.all([...new Set(filas.map(f => f.oltId))].map(async id => [id, (await OC.resolver(id)).sedes])));
+    res.json({ total, page, pageSize, items: filas.map(f => formatearAlerta(f, olts, sedes.get(f.oltId))) });
   } catch (err) { next(err); }
 };
 
@@ -109,7 +118,7 @@ const marcarVista = async (req, res, next) => {
   try {
     const a = await cargarAlerta(req, res); if (!a) return;
     const act = a.vistaEn ? a : await prisma.oltAlerta.update({ where: { id: a.id }, data: { vistaPor: nombreUsuario(req.usuario), vistaEn: new Date() } });
-    res.json(formatearAlerta(act, await mapaOlts([act.oltId])));
+    res.json(formatearAlerta(act, await mapaOlts([act.oltId]), (await OC.resolver(act.oltId)).sedes));
   } catch (err) { next(err); }
 };
 
@@ -121,7 +130,7 @@ const resolverAlerta = async (req, res, next) => {
       where: { id: a.id },
       data: { resueltaEn: new Date(), ...(a.vistaEn ? {} : { vistaPor: nombreUsuario(req.usuario), vistaEn: new Date() }) },
     });
-    res.json(formatearAlerta(act, await mapaOlts([act.oltId])));
+    res.json(formatearAlerta(act, await mapaOlts([act.oltId]), (await OC.resolver(act.oltId)).sedes));
   } catch (err) { next(err); }
 };
 

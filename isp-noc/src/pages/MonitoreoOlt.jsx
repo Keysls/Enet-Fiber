@@ -537,15 +537,26 @@ export default function MonitoreoOlt() {
   });
 
   const porSede = useMemo(() => {
-    const m = new Map();
+    // La misma OLT física registrada en varias sedes se muestra UNA vez (con las sedes entre paréntesis)
+    const unicas = new Map();
     for (const o of olts) {
+      const k = o.canonicaId || o.id;
+      const previa = unicas.get(k);
+      if (!previa || (o.id === k && previa.id !== k)) unicas.set(k, o);
+    }
+    const m = new Map();
+    for (const o of unicas.values()) {
       const k = o.sede?.nombre || 'Sin sede';
       if (!m.has(k)) m.set(k, []);
       m.get(k).push(o);
     }
     return [...m.entries()];
   }, [olts]);
-  const sedeNombre = olts.find(o => o.id === oltId)?.sede?.nombre || null;
+  const sedeNombre = (() => {
+    const o = olts.find(x => x.id === oltId);
+    const compartidas = o?.sedesCompartidas || [];
+    return compartidas.length > 1 ? compartidas.map(s => s.nombre).join(', ') : (o?.sede?.nombre || null);
+  })();
 
   const cambiarOlt = (id) => {
     puertoInicial.current = null;
@@ -674,7 +685,7 @@ export default function MonitoreoOlt() {
               <option value="">Selecciona una OLT…</option>
               {porSede.map(([sede, lista]) => (
                 <optgroup key={sede} label={sede}>
-                  {lista.map(o => <option key={o.id} value={o.id}>{o.nombre} ({o.modelo || '—'})</option>)}
+                  {lista.map(o => <option key={o.id} value={o.id}>{o.nombre} ({o.modelo || '—'}){(o.sedesCompartidas?.length || 0) > 1 ? ` · ${o.sedesCompartidas.map(s => s.nombre).join(', ')}` : ''}</option>)}
                 </optgroup>
               ))}
             </Select>

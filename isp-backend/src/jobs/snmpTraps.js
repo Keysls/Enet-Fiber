@@ -9,6 +9,7 @@
 // Si el puerto no se puede abrir, se registra el error y el backend sigue funcionando.
 const snmp = require('net-snmp');
 const prisma = require('../utils/prisma');
+const OC = require('../controllers/olt/olt.compartidas');
 
 const OID_TRAP = '1.3.6.1.6.3.1.1.4.1.0';       // snmpTrapOID.0
 const OID_SYSNAME = '1.3.6.1.2.1.1.5';
@@ -63,6 +64,13 @@ const asociarOlts = (olts, ip, varbinds, community) => {
   return c;
 };
 
+// Asociadas → una por OLT física (la canónica del grupo, entre TODAS las de esa IP): una OLT registrada
+// en varias sedes dispara una sola lectura.
+const canonicasDeAsociadas = (todas, asociadas) => {
+  const claves = new Set(asociadas.map(OC.claveFisica));
+  return [...claves].map(k => OC.oltCanonica(todas.filter(o => OC.claveFisica(o) === k))).filter(Boolean);
+};
+
 // ── Debounce de lecturas ──────────────────────────────────────
 const pendientes = new Map();   // oltId → timer
 const ventanaIp = new Map();    // ip → { desde, traps, disparos }
@@ -99,19 +107,20 @@ const alRecibir = async (notificacion, servicio = require('../controllers/olt/mo
   const varbinds = serializarVarbinds(pdu.varbinds);
   const cfg = await servicio.leerConfig();
   const olts = await prisma.olt.findMany({
-    where: { activo: true, direccionIp: ip }, select: { id: true, nombre: true, direccionIp: true, snmpCommunity: true },
+    where: { activo: true, direccionIp: ip }, select: { id: true, nombre: true, direccionIp: true, snmpCommunity: true, puertoSnmp: true, createdAt: true, activo: true },
   });
   const asociadas = asociarOlts(olts, ip, varbinds, pdu.community);
+  const fisicas = canonicasDeAsociadas(olts, asociadas);
   await prisma.oltTrap.create({
     data: { ipOrigen: ip, oidTrap: oidDelTrap(pdu, varbinds), varbinds, oltIds: asociadas.map(o => o.id) },
   });
   if (!cfg.trapsActivos || !asociadas.length) return;
-  if (v.disparos >= MAX_DISPAROS_POR_MIN_IP && !asociadas.some(o => pendientes.has(o.id))) {
+  if (v.disparos >= MAX_DISPAROS_POR_MIN_IP && !fisicas.some(o => pendientes.has(o.id))) {
     // ya se disparó una lectura por esta IP en el último minuto: el respaldo de 20 min cubre el resto
     return;
   }
   let nuevo = false;
-  for (const o of asociadas) nuevo = programarLectura(o.id, servicio) || nuevo;
+  for (const o of fisicas) nuevo = programarLectura(o.id, servicio) || nuevo;
   if (nuevo) v.disparos += 1;
 };
 
@@ -154,4 +163,4 @@ function detenerSnmpTraps() {
   receptor = null;
 }
 
-module.exports = { iniciarSnmpTraps, detenerSnmpTraps, habilitado, asociarOlts, serializarVarbinds, alRecibir, programarLectura, OID_TRAP, OID_SYSNAME };
+module.exports = { iniciarSnmpTraps, detenerSnmpTraps, habilitado, asociarOlts, canonicasDeAsociadas, serializarVarbinds, alRecibir, programarLectura, OID_TRAP, OID_SYSNAME };

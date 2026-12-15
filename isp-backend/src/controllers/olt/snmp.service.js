@@ -5,6 +5,7 @@
 const snmp   = require('net-snmp');
 const prisma = require('../../utils/prisma');
 const P      = require('./snmp.perfiles');
+const { claveFisica: K } = require('./olt.compartidas'); // clave de caché/bloqueo: IP + puerto SNMP (misma OLT física en varias sedes)
 
 const TIMEOUT_SESION_MS = 4000;
 const REINTENTOS        = 1;
@@ -307,7 +308,7 @@ const potenciasFrescas = (pt) => !!pt.potenciasEn && Date.now() - Date.parse(pt.
 const lanzarPotencias = (olt, perfil, datos) => {
   datos.potenciasOnu = 'pendiente';
   const puertos = datos.slots.flatMap(s => s.puertos).filter(p => p.onus.some(o => o.grupo === 'working'));
-  const vigente = () => cache.get(olt.id)?.datos === datos;
+  const vigente = () => cache.get(K(olt))?.datos === datos;
   conCupo(async () => {
     const session = crearSesion(olt);
     session.on('error', () => {});
@@ -319,11 +320,11 @@ const lanzarPotencias = (olt, perfil, datos) => {
         for (const pt of puertos) {
           if (!vigente() || Date.now() > limite) { datos.potenciasOnu = 'parcial'; return; }
           if (potenciasFrescas(pt)) continue;
-          try { await conOlt(olt.id, () => leer(session, perfil, pt)); } catch { fallos += 1; }
+          try { await conOlt(K(olt), () => leer(session, perfil, pt)); } catch { fallos += 1; }
         }
       }
       datos.potenciasOnu = fallos ? 'parcial' : 'completa';
-      const c = cache.get(olt.id);
+      const c = cache.get(K(olt));
       if (c && c.datos === datos) c.en = Date.now();
     } finally {
       try { session.close(); } catch { /* ya cerrada */ }
@@ -374,11 +375,11 @@ const leerDeOlt = async (olt, familia, perfil, { soloEstados = false } = {}) => 
 
 // Lectura completa de la OLT (sin duplicar: si ya hay una en curso, se devuelve esa).
 const lanzarLectura = (olt, familia, perfil) => {
-  if (enCurso.has(olt.id)) return enCurso.get(olt.id);
+  if (enCurso.has(K(olt))) return enCurso.get(K(olt));
   const p = conCupo(async () => {
-    const slots = await conOlt(olt.id, () => leerDeOlt(olt, familia, perfil));
+    const slots = await conOlt(K(olt), () => leerDeOlt(olt, familia, perfil));
     await cruzarClientes(slots);
-    const hit = cache.get(olt.id);
+    const hit = cache.get(K(olt));
     const datos = {
       olt: { id: olt.id, nombre: olt.nombre, modelo: olt.modelo?.nombre || null, familia },
       leidoEn: new Date().toISOString(),
@@ -393,25 +394,25 @@ const lanzarLectura = (olt, familia, perfil) => {
         const v = previas.get(`${pt.puerto}/${on.onuId}/${on.serie}`);
         if (!perfil.potenciasRapidas && v && on.grupo === 'working') { on.rxOnu = v.rxOnu; on.txOnu = v.txOnu; }
       }
-    cache.set(olt.id, { en: Date.now(), datos });
-    errores.delete(olt.id);
+    cache.set(K(olt), { en: Date.now(), datos });
+    errores.delete(K(olt));
     if (perfil.potenciasRapidas) datos.potenciasOnu = 'completa';
     // ZXAN: Rx/Tx de toda la OLT solo bajo demanda (pedirPotencias). Si ya se estaban leyendo, se reanuda.
     else if (hit?.datos.potenciasOnu === 'pendiente') lanzarPotencias(olt, perfil, datos);
     else datos.potenciasOnu = 'no_leidas';
     return datos;
   }).catch((e) => {
-    errores.set(olt.id, { mensaje: e.message, codigo: e.codigo || 'sin_respuesta', en: Date.now() });
+    errores.set(K(olt), { mensaje: e.message, codigo: e.codigo || 'sin_respuesta', en: Date.now() });
     throw e;
-  }).finally(() => enCurso.delete(olt.id));
-  enCurso.set(olt.id, p);
+  }).finally(() => enCurso.delete(K(olt)));
+  enCurso.set(K(olt), p);
   return p;
 };
 
 // Lectura completa esperando el resultado (uso interno: detalle de ONU).
 const leerArbol = async (olt, { refrescar = false } = {}) => {
   const { familia, perfil } = perfilDe(olt);
-  const hit = cache.get(olt.id);
+  const hit = cache.get(K(olt));
   // Mientras las potencias se siguen leyendo, la caché no expira (evita reiniciar la lectura lenta).
   if (!refrescar && hit && (Date.now() - hit.en < CACHE_MS || hit.datos.potenciasOnu === 'pendiente')) return hit.datos;
   return lanzarLectura(olt, familia, perfil);
@@ -445,30 +446,30 @@ const baseDeBd = async (olt, familia, perfil) => {
 // y la lectura real corre en segundo plano. `actualizando` indica que todavía viene algo más fresco.
 const arbolRapido = async (olt, { refrescar = false } = {}) => {
   const { familia, perfil } = perfilDe(olt);
-  const hit = cache.get(olt.id);
-  const reciente = errorReciente(olt.id);
-  const conError = (extra = {}) => ({ ...extra, errorLectura: !enCurso.has(olt.id) && errores.get(olt.id) ? { mensaje: errores.get(olt.id).mensaje, codigo: errores.get(olt.id).codigo } : null });
+  const hit = cache.get(K(olt));
+  const reciente = errorReciente(K(olt));
+  const conError = (extra = {}) => ({ ...extra, errorLectura: !enCurso.has(K(olt)) && errores.get(K(olt)) ? { mensaje: errores.get(K(olt)).mensaje, codigo: errores.get(K(olt)).codigo } : null });
 
   if (hit) {
     const vencida = Date.now() - hit.en >= CACHE_MS && hit.datos.potenciasOnu !== 'pendiente';
-    if (!enCurso.has(olt.id) && (refrescar || (vencida && !reciente))) lanzarLectura(olt, familia, perfil).catch(() => {});
-    return { ...hit.datos, actualizando: enCurso.has(olt.id), ...conError() };
+    if (!enCurso.has(K(olt)) && (refrescar || (vencida && !reciente))) lanzarLectura(olt, familia, perfil).catch(() => {});
+    return { ...hit.datos, actualizando: enCurso.has(K(olt)), ...conError() };
   }
 
-  if (!enCurso.has(olt.id) && (refrescar || !reciente)) lanzarLectura(olt, familia, perfil).catch(() => {});
+  if (!enCurso.has(K(olt)) && (refrescar || !reciente)) lanzarLectura(olt, familia, perfil).catch(() => {});
   const base = await baseDeBd(olt, familia, perfil);
   if (!base.hay) {
     // Nada guardado todavía: no queda más que esperar la lectura real.
-    const datos = await (enCurso.get(olt.id) || lanzarLectura(olt, familia, perfil));
+    const datos = await (enCurso.get(K(olt)) || lanzarLectura(olt, familia, perfil));
     return { ...datos, actualizando: false, errorLectura: null };
   }
-  return { ...base.datos, actualizando: enCurso.has(olt.id), ...conError() };
+  return { ...base.datos, actualizando: enCurso.has(K(olt)), ...conError() };
 };
 
 // Rx/Tx de toda la OLT bajo demanda (ZXAN). Necesita el árbol ya leído.
 const pedirPotencias = async (olt) => {
   const { perfil } = perfilDe(olt);
-  const hit = cache.get(olt.id);
+  const hit = cache.get(K(olt));
   if (!hit) throw errorSnmp('Primero hay que leer la OLT', 'sin_arbol', 409);
   if (perfil.potenciasRapidas) return { potenciasOnu: 'completa' };
   if (hit.datos.potenciasOnu !== 'pendiente') lanzarPotencias(olt, perfil, hit.datos);
@@ -531,28 +532,28 @@ const leerPuerto = async (olt, slotRaw, puertoRaw, { refrescar = false } = {}) =
   if (!Number.isInteger(slot) || !Number.isInteger(puerto) || slot < 0 || slot > 255 || puerto < 0 || puerto > 255) {
     throw errorSnmp('Puerto no válido', 'puerto_invalido', 400);
   }
-  const clave = `${olt.id}|${slot}/${puerto}`;
+  const clave = `${K(olt)}|${slot}/${puerto}`;
   const hit = cachePuertos.get(clave);
   if (!refrescar && hit && Date.now() - hit.en < CACHE_PUERTO_MS) return envolverPuerto(olt, familia, perfil, hit.puerto, new Date(hit.en).toISOString());
 
   // Si el árbol completo ya tiene este puerto con todo lo necesario, se sirve de ahí (sin molestar a la OLT).
-  const arbol = cache.get(olt.id);
+  const arbol = cache.get(K(olt));
   if (!refrescar && arbol) {
     const pt = buscarPuerto(arbol.datos.slots, slot, puerto);
     const completo = pt && (perfil.potenciasRapidas || potenciasFrescas(pt) || !pt.onus.some(o => o.grupo === 'working'));
-    if (completo && (Date.now() - arbol.en < CACHE_PUERTO_MS || enCurso.has(olt.id))) return envolverPuerto(olt, familia, perfil, pt, arbol.datos.leidoEn);
+    if (completo && (Date.now() - arbol.en < CACHE_PUERTO_MS || enCurso.has(K(olt)))) return envolverPuerto(olt, familia, perfil, pt, arbol.datos.leidoEn);
   }
 
   if (enCursoPuerto.has(clave)) return enCursoPuerto.get(clave);
   const p = (async () => {
-    const previo = buscarPuerto(cache.get(olt.id)?.datos.slots || [], slot, puerto);
-    const pt = await conOlt(olt.id, () => leerPuertoDeOlt(olt, perfil, slot, puerto, previo));
+    const previo = buscarPuerto(cache.get(K(olt))?.datos.slots || [], slot, puerto);
+    const pt = await conOlt(K(olt), () => leerPuertoDeOlt(olt, perfil, slot, puerto, previo));
     await cruzarClientes([{ slot, puertos: [pt] }]);
     const ahora = new Date().toISOString();
     pt.potenciasEn = ahora;
     // Si justo hay una lectura completa terminando, se espera para fusionar sobre el árbol nuevo y no perder el puerto.
-    if (enCurso.has(olt.id)) await enCurso.get(olt.id).catch(() => {});
-    const c = cache.get(olt.id);
+    if (enCurso.has(K(olt))) await enCurso.get(K(olt)).catch(() => {});
+    const c = cache.get(K(olt));
     if (c) fusionarPuerto(c.datos.slots, pt);
     cachePuertos.set(clave, { en: Date.now(), puerto: pt });
     return envolverPuerto(olt, familia, perfil, pt, ahora);
@@ -567,7 +568,7 @@ const leerPuerto = async (olt, slotRaw, puertoRaw, { refrescar = false } = {}) =
 const enCursoEstados = new Map(); // oltId → Promise
 
 const leerEstados = (olt) => {
-  if (enCursoEstados.has(olt.id)) return enCursoEstados.get(olt.id);
+  if (enCursoEstados.has(K(olt))) return enCursoEstados.get(K(olt));
   const familia = P.familiaDeModelo(olt.modelo?.nombre);
   if (!familia) return Promise.reject(errorSnmp('Modelo de OLT sin perfil SNMP', 'sin_perfil', 501));
   const perfil = P.PERFILES[familia];
@@ -575,7 +576,7 @@ const leerEstados = (olt) => {
 
   const p = conCupo(async () => {
     const t0 = Date.now();
-    const slots = await conOlt(olt.id, () => leerDeOlt(olt, familia, perfil, { soloEstados: true }));
+    const slots = await conOlt(K(olt), () => leerDeOlt(olt, familia, perfil, { soloEstados: true }));
     const onus = [];
     const puertos = [];
     for (const s of slots) for (const pt of s.puertos) {
@@ -583,8 +584,8 @@ const leerEstados = (olt) => {
       for (const o of pt.onus) onus.push({ puerto: pt.puerto, slot: s.slot, onuId: o.onuId, serie: o.serie, nombre: o.nombre, estado: o.estado });
     }
     return { oltId: olt.id, leidoEn: new Date().toISOString(), duracionMs: Date.now() - t0, onus, puertos };
-  }).finally(() => enCursoEstados.delete(olt.id));
-  enCursoEstados.set(olt.id, p);
+  }).finally(() => enCursoEstados.delete(K(olt)));
+  enCursoEstados.set(K(olt), p);
   return p;
 };
 
