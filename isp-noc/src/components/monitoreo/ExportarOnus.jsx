@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Printer, FileSpreadsheet, FileText, AlertTriangle } from 'lucide-react';
 import { Modal, Btn } from '../ui';
@@ -174,7 +174,7 @@ const lbl = { fontSize: 11, color: 'var(--txt-3)', fontFamily: 'var(--font-mono)
 const sel = { padding: '6px 10px', background: 'var(--bg-3)', border: '1px solid var(--border-2)', borderRadius: 6, color: 'var(--txt)', fontSize: 12 };
 
 // Modal Imprimir / Exportar. `onus` ya trae puertoId, slot y desde.
-export default function ExportarOnus({ open, onClose, arbol, sede, onus, slots, filtro, puertoAbierto, pendientes }) {
+export default function ExportarOnus({ open, onClose, arbol, sede, onus, slots, filtro, puertoAbierto, pendientes, pedirPotencias }) {
   const [alcance, setAlcance] = useState('olt');
   const [slotSel, setSlotSel] = useState('');
   const [puertoSel, setPuertoSel] = useState('');
@@ -184,6 +184,12 @@ export default function ExportarOnus({ open, onClose, arbol, sede, onus, slots, 
   const [n, setN] = useState(20);
   const [cols, setCols] = useState(() => COLUMNAS.map(c => c.k));
   const [formato, setFormato] = useState('print');
+
+  // ZXAN: las potencias de toda la OLT solo se leen cuando el reporte las necesita
+  useEffect(() => {
+    if (alcance !== 'puerto' && cols.some(c => c === 'rxOnu' || c === 'txOnu')) pedirPotencias?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alcance, cols]);
 
   const estados = useMemo(() => [...new Set(onus.map(o => o.estado))].sort(), [onus]);
   const slotEf = slotSel || String(slots[0]?.slot ?? '');

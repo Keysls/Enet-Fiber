@@ -214,7 +214,8 @@ const detallePuerto = (p) => {
 };
 
 // Panel con cabecera de puerto + contadores + tabla de ONUs (filtrada)
-function PanelPuerto({ puerto, filaSel, filtro }) {
+function PanelPuerto({ puerto, filaSel, filtro, leyendo }) {
+  const abrirHistorial = useContext(HistorialCtx);
   const visibles = useMemo(() => (puerto ? puerto.onus.filter(o => pasaFiltro(o, filtro)) : []), [puerto, filtro]);
   if (!puerto) return null;
   return (
@@ -222,6 +223,11 @@ function PanelPuerto({ puerto, filaSel, filtro }) {
       <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--txt)', marginBottom: 8 }}>
         {puerto.nombre} <span style={{ fontWeight: 400, color: 'var(--txt-3)' }}>· puerto {puerto.estado === 'up' ? 'activo' : 'inactivo'} · {puerto.contadores.total} ONUs
           {filtro.tipo !== 'todas' && ` · ${visibles.length} coinciden con "${etiquetaFiltro(filtro)}"`}</span>
+        {leyendo && (
+          <span style={{ marginLeft: 10, fontSize: 11, fontWeight: 400, color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <Spinner size={11} color="var(--blue)" /> Leyendo el puerto…
+          </span>
+        )}
       </div>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 10 }}>
         {ORDEN_GRUPOS.map(g => <Contador key={g} grupo={g} n={puerto.contadores[g]} />)}
@@ -239,7 +245,7 @@ const peorRxOnu = (p) => {
 };
 const peorRxSlot = (s) => s.puertos.reduce((m, p) => { const v = peorRxOnu(p); return v != null && (m == null || v < m) ? v : m; }, null);
 
-function VistaC({ slots, abierto, filaSel, abrirPuerto, filtro, plegadas, alternarSlot }) {
+function VistaC({ slots, abierto, filaSel, abrirPuerto, filtro, plegadas, alternarSlot, leyendoPuerto }) {
   const [orden, setOrden] = useState(null); // { k, dir }
   const filtrando = filtro.tipo !== 'todas';
   const coinc = (p) => p.onus.filter(o => pasaFiltro(o, filtro)).length;
@@ -339,7 +345,7 @@ function VistaC({ slots, abierto, filaSel, abrirPuerto, filtro, plegadas, altern
                       {abre && (
                         <tr>
                           <td colSpan={columnas.length} style={{ padding: 12, background: 'var(--bg-2)', borderBottom: '1px solid var(--border)' }}>
-                            <PanelPuerto puerto={p} filaSel={filaSel} filtro={filtro} />
+                            <PanelPuerto puerto={p} filaSel={filaSel} filtro={filtro} leyendo={leyendoPuerto} />
                           </td>
                         </tr>
                       )}
@@ -425,6 +431,9 @@ export default function MonitoreoOlt() {
   const [verSubir, setVerSubir] = useState(false);
   const [verPeores, setVerPeores] = useState(false);
   const forzar = useRef(false);
+  const forzarPuerto = useRef(false);
+  const [leidos, setLeidos] = useState({}); // 'oltId|1/3/1' → respuesta del puerto (se mezcla sobre el árbol si es más nueva)
+  const [quierePot, setQuierePot] = useState(false);
   const puertoInicial = useRef(params.get('puerto') || null); // ?puerto=1/3/12 desde una alerta
   const [onuHistorial, setOnuHistorial] = useState(null);
   const [menuMas, setMenuMas] = useState(false);
@@ -453,14 +462,33 @@ export default function MonitoreoOlt() {
     enabled: !!oltId,
     retry: false,
     staleTime: 2 * 60 * 1000,
-    // Las potencias Rx/Tx de las ONUs se leen en segundo plano en el servidor: se vuelve a pedir hasta que terminen.
-    refetchInterval: (q) => (q.state.data?.potenciasOnu === 'pendiente' ? 6000 : false),
+    // El servidor responde al instante con lo que tiene y lee la OLT en segundo plano: mientras diga
+    // `actualizando` (o lea potencias de toda la OLT) se vuelve a pedir cada 3 s. Solo con la pantalla abierta.
+    refetchInterval: (q) => (q.state.data?.actualizando || q.state.data?.potenciasOnu === 'pendiente' ? 3000 : false),
     queryFn: () => {
       const refrescar = forzar.current;
       forzar.current = false;
       return oltApi.snmpArbol(oltId, refrescar).then(r => r.data);
     },
   });
+
+  // Al desplegar un puerto se lee solo ese puerto (con potencias); mientras tanto se ve lo que ya haya del árbol
+  const { data: puertoLeido, isFetching: leyendoPuerto, refetch: refetchPuerto } = useQuery({
+    queryKey: ['snmp-puerto', oltId, abierto?.puerto],
+    enabled: !!oltId && !!abierto && !!arbol,
+    retry: false,
+    staleTime: 60 * 1000,
+    queryFn: () => {
+      const refrescar = forzarPuerto.current;
+      forzarPuerto.current = false;
+      return oltApi.snmpPuerto(oltId, abierto.slot, Number(abierto.puerto.split('/')[2]), refrescar).then(r => r.data);
+    },
+  });
+  useEffect(() => {
+    if (!puertoLeido) return;
+    setLeidos(l => ({ ...l, [`${oltId}|${puertoLeido.puerto.puerto}`]: puertoLeido }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [puertoLeido]);
 
   // Desde cuándo está cada ONU en su estado actual (datos propios del monitoreo)
   const { data: estadoActual } = useQuery({
@@ -524,16 +552,37 @@ export default function MonitoreoOlt() {
     setOltId(id); setParams(id ? { olt: id, ...(tab !== 'puertos' && { tab }) } : {}, { replace: true });
     setAbierto(null); setFilaSel(null); setBusqueda(''); setResSnmp(null); setFiltro({ tipo: 'todas' }); setFiltroCaidas(FILTRO_CAIDAS_INICIAL); setAlcanceGraf('olt');
   };
-  const actualizar = () => { forzar.current = true; refetch(); };
+  const actualizarTodo = () => { forzar.current = true; refetch(); };
+  // Con un puerto desplegado, "Actualizar" refresca solo ese puerto
+  const actualizarPuerto = () => { forzarPuerto.current = true; refetchPuerto(); };
+  const soloPuerto = tab === 'puertos' && !!abierto && !!arbol;
+  const actualizar = () => (soloPuerto ? actualizarPuerto() : actualizarTodo());
 
-  // Árbol con puertoId, slot y "desde" en cada ONU
+  // ZXAN: Rx/Tx de toda la OLT solo cuando hace falta (Peores 20, exportar, potencia elevada)
+  const esZxan = arbol?.olt?.familia === 'ZXAN';
+  const pedirPotencias = () => { if (esZxan) setQuierePot(true); };
+  useEffect(() => {
+    if (!quierePot || !arbol || arbol.origen === 'bd') return;
+    setQuierePot(false);
+    if (!esZxan || ['pendiente', 'completa'].includes(arbol.potenciasOnu)) return;
+    oltApi.snmpPotencias(oltId)
+      .then(() => qc.invalidateQueries({ queryKey: ['snmp-arbol', oltId] }))
+      .catch(() => toast.error('No se pudieron pedir las potencias de la OLT'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quierePot, arbol]);
+
+  // Árbol con puertoId, slot y "desde" en cada ONU. Un puerto leído por separado reemplaza al del árbol si es igual o más nuevo.
   const slots = useMemo(() => (arbol?.slots || []).map(s => ({
     ...s,
-    puertos: s.puertos.map(p => ({
-      ...p,
-      onus: p.onus.map(o => ({ ...o, puertoId: p.puerto, slot: s.slot, desde: desdeMap.get(`${p.puerto}/${o.onuId}`)?.desde || null })),
-    })),
-  })), [arbol, desdeMap]);
+    puertos: s.puertos.map(pa => {
+      const l = leidos[`${oltId}|${pa.puerto}`];
+      const p = l && Date.parse(l.leidoEn) >= Date.parse(arbol.leidoEn) ? l.puerto : pa;
+      return {
+        ...p,
+        onus: p.onus.map(o => ({ ...o, puertoId: p.puerto, slot: s.slot, desde: desdeMap.get(`${p.puerto}/${o.onuId}`)?.desde || null })),
+      };
+    }),
+  })), [arbol, desdeMap, leidos, oltId]);
 
   const resumen = useMemo(() => sumar(slots.flatMap(s => s.puertos)), [slots]);
   const todasOnus = useMemo(() => slots.flatMap(s => s.puertos.flatMap(p => p.onus)), [slots]);
@@ -599,7 +648,8 @@ export default function MonitoreoOlt() {
     vista_limitada: { color: 'var(--yellow)', bg: 'var(--yellow-bg)' },
     sin_respuesta:  { color: 'var(--red)',    bg: 'var(--red-bg)' },
   };
-  const pendientes = arbol?.potenciasOnu === 'pendiente';
+  const pendientes = arbol?.potenciasOnu === 'pendiente' || quierePot;
+  const hace = (v) => haceCuanto(v);
   // Menú "Más": se cierra con clic fuera o Esc
   useEffect(() => {
     if (!menuMas) return;
@@ -635,14 +685,17 @@ export default function MonitoreoOlt() {
             </div>
           )}
           <div className="mo-fila" style={{ marginLeft: 'auto', gap: 6 }}>
-            <Btn size="sm" icon={<RefreshCw size={13} />} onClick={actualizar} disabled={!oltId} loading={isFetching} style={{ padding: '6px 12px' }}>Actualizar</Btn>
+            <Btn size="sm" icon={<RefreshCw size={13} />} onClick={actualizar} disabled={!oltId}
+              loading={soloPuerto ? leyendoPuerto : (isFetching || !!arbol?.actualizando)} style={{ padding: '6px 12px' }}
+              title={soloPuerto ? `Actualizar solo el puerto ${abierto.puerto}` : 'Actualizar toda la OLT'}>{soloPuerto ? `Actualizar ${abierto.puerto}` : 'Actualizar'}</Btn>
             <div ref={menuRef} style={{ position: 'relative' }}>
               <Btn variant="ghost" size="sm" icon={<MoreHorizontal size={14} />} onClick={() => setMenuMas(v => !v)} style={{ padding: '6px 10px' }}>Más</Btn>
               {menuMas && (
                 <div role="menu" style={{ position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 40, minWidth: 190, padding: 4, borderRadius: 8, background: 'var(--bg-card)', border: '1px solid var(--border-2)', boxShadow: '0 6px 20px rgba(0,0,0,.35)' }}>
                   {[
+                    ...(soloPuerto ? [{ label: 'Actualizar toda la OLT', icon: <RefreshCw size={14} />, off: !oltId || !!arbol?.actualizando, run: actualizarTodo }] : []),
                     { label: 'Imprimir / Exportar', icon: <Printer size={14} />, off: !arbol, run: () => setVerExportar(true) },
-                    { label: 'Peores 20', icon: <TrendingDown size={14} />, off: !arbol, run: () => setVerPeores(true) },
+                    { label: 'Peores 20', icon: <TrendingDown size={14} />, off: !arbol, run: () => { pedirPotencias(); setVerPeores(true); } },
                     { label: 'Leer ahora', icon: <Zap size={14} />, off: !oltId || leerAhora.isPending, load: leerAhora.isPending, run: () => leerAhora.mutate() },
                     { label: 'Probar SNMP', icon: <Activity size={14} />, off: !oltId || probar.isPending, load: probar.isPending, run: () => probar.mutate() },
                   ].map(it => (
@@ -658,12 +711,18 @@ export default function MonitoreoOlt() {
 
         {arbol && (
           <div className="mo-fila" style={{ marginTop: 6, fontSize: 11, color: 'var(--txt-3)', fontFamily: 'var(--font-mono)' }}>
-            <span>{arbol.olt.modelo} · {resumen.total} ONUs · leído {new Date(arbol.leidoEn).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit' })}</span>
-            {pendientes && (
+            <span>{arbol.olt.modelo} · {resumen.total} ONUs · {arbol.origen === 'bd' ? 'último estado guardado' : 'leído'} {new Date(arbol.leidoEn).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit' })} ({hace(arbol.leidoEn)})</span>
+            {arbol.actualizando && (
               <span style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Spinner size={11} color="var(--blue)" /> Leyendo potencias…
+                <Spinner size={11} color="var(--blue)" /> Actualizando…
               </span>
             )}
+            {pendientes && (
+              <span style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Spinner size={11} color="var(--blue)" /> Leyendo potencias de toda la OLT…
+              </span>
+            )}
+            {arbol.origen === 'bd' && <span title="Sin potencias hasta que termine la lectura de la OLT">sin potencias todavía</span>}
           </div>
         )}
 
@@ -737,6 +796,9 @@ export default function MonitoreoOlt() {
           {msgError && (
             <Card accent="var(--yellow)"><span style={{ fontSize: 12, color: 'var(--yellow)' }}>No se pudo actualizar: {msgError}. Se muestra la última lectura.</span></Card>
           )}
+          {!msgError && arbol.errorLectura && (
+            <Card accent="var(--yellow)"><span style={{ fontSize: 12, color: 'var(--yellow)' }}>No se pudo leer la OLT: {arbol.errorLectura.mensaje}. Se muestra lo último guardado.</span></Card>
+          )}
 
 
 
@@ -763,7 +825,7 @@ export default function MonitoreoOlt() {
                   <>
                     <div className="mo-fila" style={{ justifyContent: 'space-between' }}>
                       <div className="mo-fila">
-                        {FILTROS.map(f => <Chip key={f.tipo} activo={filtro.tipo === f.tipo} onClick={() => setFiltro({ tipo: f.tipo })}>{f.label}</Chip>)}
+                        {FILTROS.map(f => <Chip key={f.tipo} activo={filtro.tipo === f.tipo} onClick={() => { setFiltro({ tipo: f.tipo }); if (f.tipo === 'elevada') pedirPotencias(); }}>{f.label}</Chip>)}
                         <select value={filtro.tipo === 'estado' ? filtro.estado : ''} onChange={e => setFiltro(e.target.value ? { tipo: 'estado', estado: e.target.value } : { tipo: 'todas' })}
                           className="mo-sel"
                           style={{ padding: '3px 10px', borderRadius: 14, fontSize: 12, background: filtro.tipo === 'estado' ? 'var(--accent-glow)' : 'transparent', color: filtro.tipo === 'estado' ? 'var(--accent)' : 'var(--txt-3)', border: `1px solid ${filtro.tipo === 'estado' ? 'var(--accent)' : 'var(--border-2)'}` }}>
@@ -782,7 +844,7 @@ export default function MonitoreoOlt() {
                         <button className="mo-ico" title="Desplegar todas" aria-label="Desplegar todas" onClick={() => guardarPlegadas(new Set())}><ChevronsUpDown size={15} /></button>
                       </div>
                     </div>
-                    <VistaC slots={slots} abierto={abierto} filaSel={filaSel} abrirPuerto={abrirPuerto} filtro={filtro} plegadas={plegadas} alternarSlot={alternarSlot} />
+                    <VistaC slots={slots} abierto={abierto} filaSel={filaSel} abrirPuerto={abrirPuerto} filtro={filtro} plegadas={plegadas} alternarSlot={alternarSlot} leyendoPuerto={leyendoPuerto} />
                   </>
                 )}
               </>
@@ -800,7 +862,7 @@ export default function MonitoreoOlt() {
       {onuHistorial && <HistorialOnu oltId={oltId} onu={onuHistorial} onCerrar={() => setOnuHistorial(null)} />}
       {arbol && verExportar && (
         <ExportarOnus open onClose={() => setVerExportar(false)} arbol={arbol} sede={sedeNombre} onus={todasOnus} slots={slots}
-          filtro={filtro} puertoAbierto={abierto?.puerto} pendientes={pendientes} />
+          filtro={filtro} puertoAbierto={abierto?.puerto} pendientes={pendientes} pedirPotencias={pedirPotencias} />
       )}
       {arbol && verPeores && <ModalPeores open onClose={() => setVerPeores(false)} onus={todasOnus} arbol={arbol} sede={sedeNombre} pendientes={pendientes} />}
     </div>

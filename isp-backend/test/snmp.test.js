@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const P = require('../src/controllers/olt/snmp.perfiles');
-const { armarArbol, aMapa } = require('../src/controllers/olt/snmp.service');
+const { armarArbol, armarArbolBase, armarPuerto, fusionarPuerto, aMapa } = require('../src/controllers/olt/snmp.service');
 
 test('decodificarPonIdx: slot y puerto desde el índice', () => {
   assert.deepStrictEqual(P.decodificarPonIdx(268567040), { rack: 1, slot: 2, puerto: 2 });
@@ -154,4 +154,74 @@ test('armarArbol TITAN con varbinds simulados', () => {
   assert.strictEqual(b.estado, 'DyingGasp');
   assert.strictEqual(b.rxOnu, null);
   assert.strictEqual(b.rxOlt, null);
+});
+
+test('oidDePuerto: prefijo acotado al puerto (ZXAN y TITAN)', () => {
+  const z = P.PERFILES.ZXAN, t = P.PERFILES.TITAN;
+  assert.strictEqual(P.oidDePuerto(z, 'rxOnu', 2, 2), `${z.oids.rxOnu}.268567040`);
+  assert.strictEqual(P.oidDePuerto(t, 'nombre', 3, 1), `${t.oids.nombre}.285278977`);
+  assert.strictEqual(P.oidDePuerto(z, 'fase', 1, 1), `${z.oids.fase}.268501248`);
+});
+
+test('maxRepeticiones por perfil y grupoDeEstado', () => {
+  assert.ok(P.PERFILES.TITAN.maxRepeticiones >= 25);
+  assert.ok(P.PERFILES.ZXAN.maxRepeticiones >= 25);
+  assert.strictEqual(P.grupoDeEstado(P.PERFILES.TITAN, 'working'), 'working');
+  assert.strictEqual(P.grupoDeEstado(P.PERFILES.TITAN, 'DyingGasp'), 'dyingGasp');
+  assert.strictEqual(P.grupoDeEstado(P.PERFILES.ZXAN, 'LOS'), 'los');
+  assert.strictEqual(P.grupoDeEstado(P.PERFILES.ZXAN, 'rarisimo'), 'otros');
+});
+
+test('armarArbolBase: árbol desde onu_estado_actual, sin potencias', () => {
+  const filas = [
+    { puerto: '1/3/2', onuId: 2, serie: 'ZTEG00000002', nombre: null, estado: 'OffLine', actualizadoEn: new Date() },
+    { puerto: '1/3/1', onuId: 1, serie: 'ZTEG00000001', nombre: 'JUAN', estado: 'working', actualizadoEn: new Date() },
+    { puerto: '1/4/1', onuId: 1, serie: null, nombre: null, estado: 'DyingGasp', actualizadoEn: new Date() },
+    { puerto: 'raro', onuId: 9, serie: null, nombre: null, estado: 'working', actualizadoEn: new Date() },
+  ];
+  const slots = armarArbolBase(P.PERFILES.TITAN, filas);
+  assert.deepStrictEqual(slots.map(s => s.slot), [3, 4]);
+  assert.deepStrictEqual(slots[0].puertos.map(p => p.puerto), ['1/3/1', '1/3/2']);
+  const p31 = slots[0].puertos[0];
+  assert.strictEqual(p31.nombre, 'gpon_olt-1/3/1');
+  assert.strictEqual(p31.onus[0].nombre, 'JUAN');
+  assert.strictEqual(p31.onus[0].grupo, 'working');
+  assert.strictEqual(p31.onus[0].rxOnu, null);
+  assert.strictEqual(p31.contadores.working, 1);
+  assert.strictEqual(slots[0].puertos[1].contadores.offline, 1);
+  assert.strictEqual(slots[1].puertos[0].contadores.dyingGasp, 1);
+  assert.strictEqual(P.PERFILES.TITAN.familia, 'TITAN');
+  assert.strictEqual(slots[0].puertos[0].ponIdx, 285278977);
+});
+
+test('armarPuerto + fusionarPuerto: reemplaza solo ese puerto del árbol', () => {
+  const perfil = P.PERFILES.TITAN, o = perfil.oids;
+  const t = (base, filas) => aMapa(base, filas.map(([suf, value]) => ({ oid: `${base}.${suf}`, value })));
+  const tablas = {
+    nombre: t(o.nombre, [['285278977.1', Buffer.from('JUAN')]]),
+    descripcion: t(o.descripcion, []), tipo: t(o.tipo, []),
+    serie: t(o.serie, [['285278977.1', Buffer.from('ZTEG00000001')]]),
+    fase: t(o.fase, [['285278977.1', 4]]),
+    rxOnu: t(o.rxOnu, [['285278977.1.1', 4621]]), txOnu: t(o.txOnu, []), rxOlt: t(o.rxOlt, [['285278977.1', -25554]]),
+  };
+  const nuevo = armarPuerto(perfil, 3, 1, tablas, { nombre: 'gpon_olt-1/3/1', estado: 'down' });
+  assert.strictEqual(nuevo.puerto, '1/3/1');
+  assert.strictEqual(nuevo.estado, 'down');           // conserva el estado conocido del puerto
+  assert.strictEqual(nuevo.onus[0].rxOnu, -20.76);
+  assert.strictEqual(nuevo.ponIdx, 285278977);
+
+  const viejo = armarArbolBase(perfil, [
+    { puerto: '1/3/1', onuId: 1, serie: 'X', nombre: null, estado: 'OffLine' },
+    { puerto: '1/3/2', onuId: 5, serie: 'Y', nombre: null, estado: 'working' },
+  ]);
+  const p32 = viejo[0].puertos[1];
+  fusionarPuerto(viejo, nuevo);
+  assert.strictEqual(viejo[0].puertos[0].onus[0].rxOnu, -20.76);   // 1/3/1 reemplazado
+  assert.strictEqual(viejo[0].puertos[1], p32);                    // 1/3/2 intacto
+  // Puerto nuevo en tarjeta nueva: se agrega y queda ordenado
+  const otro = armarPuerto(perfil, 2, 7, { nombre: new Map(), descripcion: new Map(), tipo: new Map(), serie: new Map(), fase: new Map() });
+  assert.strictEqual(otro.contadores.total, 0);
+  assert.strictEqual(otro.puerto, '1/2/7');
+  fusionarPuerto(viejo, otro);
+  assert.deepStrictEqual(viejo.map(s => s.slot), [2, 3]);
 });

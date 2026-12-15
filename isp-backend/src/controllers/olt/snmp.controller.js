@@ -49,7 +49,24 @@ const probar = async (req, res, next) => {
 const arbol = async (req, res, next) => {
   try {
     const olt = await cargarOlt(req, res); if (!olt) return;
-    res.json(await service.leerArbol(olt, { refrescar: req.query.refrescar === '1' }));
+    // Responde al instante con lo que haya (caché o último estado guardado) y lee la OLT en segundo plano
+    res.json(await service.arbolRapido(olt, { refrescar: req.query.refrescar === '1' }));
+  } catch (err) { responderError(err, res, next); }
+};
+
+// GET /api/olt/:id/snmp/puerto/:slot/:puerto?refrescar=1  → lee solo ese puerto
+const puerto = async (req, res, next) => {
+  try {
+    const olt = await cargarOlt(req, res); if (!olt) return;
+    res.json(await service.leerPuerto(olt, req.params.slot, req.params.puerto, { refrescar: req.query.refrescar === '1' }));
+  } catch (err) { responderError(err, res, next); }
+};
+
+// POST /api/olt/:id/snmp/potencias  → lanza la lectura de Rx/Tx de toda la OLT (ZXAN); es solo lectura SNMP
+const potencias = async (req, res, next) => {
+  try {
+    const olt = await cargarOlt(req, res); if (!olt) return;
+    res.json(await service.pedirPotencias(olt));
   } catch (err) { responderError(err, res, next); }
 };
 
@@ -64,4 +81,4 @@ const detalleOnu = async (req, res, next) => {
   } catch (err) { responderError(err, res, next); }
 };
 
-module.exports = { listarOlts, probar, arbol, detalleOnu };
+module.exports = { listarOlts, probar, arbol, puerto, potencias, detalleOnu };

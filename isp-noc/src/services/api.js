@@ -156,6 +156,8 @@ export const oltApi = {
   snmpOlts:      ()         => api.get('/olt/snmp/olts'),
   snmpTest:      (id)       => api.get(`/olt/${id}/snmp/test`),
   snmpArbol:     (id, refrescar = false) => api.get(`/olt/${id}/snmp/arbol`, { params: refrescar ? { refrescar: 1 } : {}, timeout: 60000 }),
+  snmpPuerto:    (id, slot, puerto, refrescar = false) => api.get(`/olt/${id}/snmp/puerto/${slot}/${puerto}`, { params: refrescar ? { refrescar: 1 } : {}, timeout: 90000 }),
+  snmpPotencias: (id)       => api.post(`/olt/${id}/snmp/potencias`),
   snmpOnu:       (id, slot, puerto, onuId) => api.get(`/olt/${id}/snmp/onu/${slot}/${puerto}/${onuId}`),
 };
 

@@ -25,6 +25,8 @@ const rolesSnmp = requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC');
 router.get('/snmp/olts',                          rolesSnmp, snmpCtrl.listarOlts);
 router.get('/:id/snmp/test',                      rolesSnmp, snmpCtrl.probar);
 router.get('/:id/snmp/arbol',                     rolesSnmp, snmpCtrl.arbol);
+router.get('/:id/snmp/puerto/:slot/:puerto',      rolesSnmp, snmpCtrl.puerto);
+router.post('/:id/snmp/potencias',                rolesSnmp, snmpCtrl.potencias);
 router.get('/:id/snmp/onu/:slot/:puerto/:onuId',  rolesSnmp, snmpCtrl.detalleOnu);
 
 // ── Monitoreo de caídas de ONUs (alertas, eventos, historial, gráficos) ──

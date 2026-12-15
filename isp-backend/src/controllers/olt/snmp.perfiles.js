@@ -43,6 +43,9 @@ const PERFILES = {
     validado: true,
     sufijoPotencia: '.1', // las potencias se indexan <ponIdx>.<onuId>.1
     potenciasRapidas: false, // ~55 s por tabla: se leen en segundo plano
+    // GETBULK: 25, 50 y 100 dieron las mismas filas (probado en Naranjillo). Las tablas por ONU ya son rápidas
+    // (<0,5 s); se queda en 50 por prudencia con paquetes UDP grandes por internet.
+    maxRepeticiones: 50,
     oids: {
       nombre:      '1.3.6.1.4.1.3902.1012.3.28.1.1.2',
       descripcion: '1.3.6.1.4.1.3902.1012.3.28.1.1.3',
@@ -61,6 +64,8 @@ const PERFILES = {
     validado: true,
     sufijoPotencia: '.1', // las potencias se indexan <ifIndex>.<onuId>.1
     potenciasRapidas: true,
+    // GETBULK: 25, 50 y 100 dieron las mismas filas en Nueva Cajamarca (1222 ONUs); con 100 cada tabla tarda ~40 % menos.
+    maxRepeticiones: 100,
     oids: {
       nombre:      '1.3.6.1.4.1.3902.1082.500.10.2.3.3.1.2',
       descripcion: '1.3.6.1.4.1.3902.1082.500.10.2.3.3.1.3',
@@ -101,6 +106,15 @@ const decodificarIdx = (perfil, idx) =>
 // Operación inversa: índice SNMP del puerto a partir de slot/puerto.
 const ponIdxDe = (perfil, slot, puerto) =>
   (perfil.familia === 'TITAN' ? 0x11010000 + (slot << 8) + puerto : 0x10000000 + (slot << 16) + (puerto << 8));
+
+// OID de una tabla acotada a un solo puerto: <OID base>.<índice del puerto>
+const oidDePuerto = (perfil, tabla, slot, puerto) => `${perfil.oids[tabla]}.${ponIdxDe(perfil, slot, puerto)}`;
+
+// Grupo (working, los, ...) a partir del nombre del estado guardado (onu_estado_actual.estado).
+const grupoDeEstado = (perfil, nombreEstado) => {
+  for (const e of Object.values(perfil.estados)) if (e.estado === nombreEstado) return e.grupo;
+  return 'otros';
+};
 
 // Nombre del puerto cuando no hay ifName.
 const nombrePuerto = (perfil, slot, puerto) =>
@@ -157,6 +171,6 @@ const mapearEstado = (perfil, codigo) => {
 
 module.exports = {
   OID_ESTANDAR, PERFILES, ESTADOS_ZXAN, ESTADOS_TITAN,
-  familiaDeModelo, decodificarPonIdx, decodificarIfIndexTitan, decodificarIdx, ponIdxDe, nombrePuerto, decodificarSerie, variantesSerie,
+  familiaDeModelo, decodificarPonIdx, decodificarIfIndexTitan, decodificarIdx, ponIdxDe, oidDePuerto, grupoDeEstado, nombrePuerto, decodificarSerie, variantesSerie,
   potenciaOnu, potenciaOlt, mapearEstado,
 };

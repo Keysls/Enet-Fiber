@@ -8,8 +8,11 @@ const P      = require('./snmp.perfiles');
 
 const TIMEOUT_SESION_MS = 4000;
 const REINTENTOS        = 1;
-const MAX_REPETICIONES  = 25;
+const MAX_REPETICIONES  = 25; // por defecto; cada perfil puede fijar el suyo (perfil.maxRepeticiones)
 const CACHE_MS          = 2 * 60 * 1000;
+const CACHE_PUERTO_MS   = 60 * 1000;
+const TIMEOUT_PUERTO    = 90 * 1000;
+const REINTENTO_ERROR_MS = 30 * 1000; // tras una lectura fallida no se relanza sola antes de este tiempo
 const TIMEOUT_LECTURA   = 90 * 1000;
 const MAX_OLTS_PARALELO = 3;
 const REINTENTOS_TABLA  = 3;
@@ -54,12 +57,27 @@ const probar = (olt) => new Promise((resolve) => {
 });
 
 // ── Lectura de tablas ─────────────────────────────────────────
-const leerTabla = (session, oid) => new Promise((resolve, reject) => {
+const leerTabla = (session, oid, maxRep = MAX_REPETICIONES) => new Promise((resolve, reject) => {
   const out = [];
-  session.subtree(oid, MAX_REPETICIONES,
+  session.subtree(oid, maxRep,
     (vbs) => { for (const vb of vbs) if (!snmp.isVarbindError(vb)) out.push(vb); },
     (err) => (err ? reject(err) : resolve(out)));
 });
+
+// GET, uno por uno, de las celdas <tabla>.<ponIdx>.<onuId>.1 de las ONUs dadas → Map('<ponIdx>.<onuId>.1' → valor).
+// ZXAN: la OLT mide por fila (~0,25 s). Un walk de Rx/Tx lee también las ONUs caídas y se pasa a filas del puerto
+// siguiente; el GET solo toca las ONUs que importan (working). OJO: un GET con VARIAS celdas devuelve el mismo
+// valor repetido para todas (verificado contra el walk), por eso es un GET por celda y en secuencia.
+const leerCeldas = async (session, perfil, tabla, ponIdx, onuIds) => {
+  const out = new Map();
+  const oid = perfil.oids[tabla];
+  for (const id of onuIds) {
+    const suf = `${ponIdx}.${id}${perfil.sufijoPotencia}`;
+    const vbs = await new Promise((resolve, reject) => session.get([`${oid}.${suf}`], (e, v) => (e ? reject(e) : resolve(v))));
+    if (vbs[0] && !snmp.isVarbindError(vbs[0])) out.set(suf, vbs[0].value);
+  }
+  return out;
+};
 
 // Varbinds → Map(sufijo del OID → valor)
 const aMapa = (prefijo, varbinds) => {
@@ -117,6 +135,11 @@ const armarArbol = (perfil, tablas, ifNames, ifOper) => {
     });
   }
 
+  return agruparSlots(puertos);
+};
+
+// puertos: Map('slot/puerto' → { slot, puerto, nombre, estado, onus, ponIdx }) → [{ slot, puertos: [...] }] con contadores
+const agruparSlots = (puertos) => {
   const slots = new Map();
   for (const pt of [...puertos.values()].sort((a, b) => a.slot - b.slot || a.puerto - b.puerto)) {
     pt.onus.sort((a, b) => a.onuId - b.onuId);
@@ -161,9 +184,58 @@ const cruzarClientes = async (slots) => {
   for (const o of todas) o.cliente = o.serie ? (mapa.get(o.serie) || null) : null;
 };
 
-// ── Cola global y caché ───────────────────────────────────────
+// ── Árbol base desde la BD (puro, testeable) ──────────────────
+// filas: onu_estado_actual { puerto: '1/3/1', onuId, serie, nombre, estado, actualizadoEn }. Sin potencias.
+const armarArbolBase = (perfil, filas) => {
+  const puertos = new Map();
+  for (const f of filas) {
+    const m = /^1\/(\d+)\/(\d+)$/.exec(String(f.puerto));
+    if (!m) continue;
+    const slot = Number(m[1]), p = Number(m[2]);
+    const k = `${slot}/${p}`;
+    if (!puertos.has(k)) puertos.set(k, { slot, puerto: p, nombre: P.nombrePuerto(perfil, slot, p), estado: 'up', onus: [], ponIdx: P.ponIdxDe(perfil, slot, p) });
+    puertos.get(k).onus.push({
+      onuId: f.onuId, nombre: f.nombre || null, descripcion: null, tipo: null, serie: f.serie || null,
+      estado: f.estado, estadoCodigo: null, grupo: P.grupoDeEstado(perfil, f.estado),
+      rxOnu: null, txOnu: null, rxOlt: null, cliente: null,
+    });
+  }
+  return agruparSlots(puertos);
+};
+
+// ── Puerto suelto (puro, testeable) ───────────────────────────
+// tablas: igual que armarArbol pero solo con filas de ese puerto. previo: puerto del árbol ya conocido (nombre/estado) o null.
+const armarPuerto = (perfil, slot, puerto, tablas, previo = null) => {
+  const ponIdx = P.ponIdxDe(perfil, slot, puerto);
+  const ifNames = new Map(), ifOper = new Map();
+  if (previo) { ifNames.set(String(ponIdx), previo.nombre); ifOper.set(String(ponIdx), previo.estado === 'up' ? 1 : 2); }
+  const slots = armarArbol(perfil, tablas, ifNames, ifOper);
+  const pt = slots.flatMap(s => s.puertos)[0];
+  if (pt) return pt;
+  // Puerto sin ONUs: se arma vacío con lo que se conoce.
+  const vacio = { puerto: `1/${slot}/${puerto}`, nombre: previo?.nombre || P.nombrePuerto(perfil, slot, puerto), estado: previo?.estado || 'up',
+    contadores: { working: 0, sincronizando: 0, los: 0, dyingGasp: 0, offline: 0, otros: 0, total: 0 }, onus: [] };
+  Object.defineProperty(vacio, 'ponIdx', { value: ponIdx, enumerable: false });
+  return vacio;
+};
+
+// Reemplaza (o agrega) el puerto leído dentro del árbol, en el mismo arreglo. Devuelve slots.
+const fusionarPuerto = (slots, nuevo) => {
+  const [, sl, pu] = nuevo.puerto.split('/').map(Number);
+  let s = slots.find(x => x.slot === sl);
+  if (!s) { s = { slot: sl, puertos: [] }; slots.push(s); slots.sort((a, b) => a.slot - b.slot); }
+  const i = s.puertos.findIndex(p => p.puerto === nuevo.puerto);
+  if (i >= 0) s.puertos[i] = nuevo;
+  else { s.puertos.push(nuevo); s.puertos.sort((a, b) => Number(a.puerto.split('/')[2]) - Number(b.puerto.split('/')[2])); }
+  return slots;
+};
+
+const buscarPuerto = (slots, slot, puerto) => slots.find(s => s.slot === slot)?.puertos.find(p => p.puerto === `1/${slot}/${puerto}`) || null;
+
+// ── Cola global, bloqueo por OLT y caché ──────────────────────
 const cache     = new Map(); // oltId → { en, datos }
-const enCurso   = new Map(); // oltId → Promise
+const enCurso   = new Map(); // oltId → Promise (lectura completa)
+const errores   = new Map(); // oltId → { mensaje, codigo, en } de la última lectura completa fallida
 let activas = 0;
 const espera = [];
 
@@ -179,22 +251,59 @@ const conCupo = (fn) => new Promise((resolve, reject) => {
   if (activas < MAX_OLTS_PARALELO) correr(); else espera.push(correr);
 });
 
+// Una sola lectura SNMP a la vez por OLT (lectura completa, estados, potencias, puertos): en orden de llegada.
+const colasOlt = new Map(); // oltId → cola (Promise)
+const conOlt = (oltId, fn) => {
+  const previo = colasOlt.get(oltId) || Promise.resolve();
+  const p = previo.then(fn);
+  const cola = p.catch(() => {});
+  colasOlt.set(oltId, cola);
+  cola.then(() => { if (colasOlt.get(oltId) === cola) colasOlt.delete(oltId); });
+  return p;
+};
+
 const errorSnmp = (mensaje, codigo, status) => Object.assign(new Error(mensaje), { codigo, status });
 
+const perfilDe = (olt) => {
+  const familia = P.familiaDeModelo(olt.modelo?.nombre);
+  if (!familia) throw errorSnmp('Modelo de OLT sin perfil SNMP', 'sin_perfil', 501);
+  const perfil = P.PERFILES[familia];
+  if (!perfil.validado) throw errorSnmp('Perfil SNMP de TITAN aún no validado', 'perfil_no_validado', 501);
+  return { familia, perfil };
+};
+
+const maxRepDe = (perfil) => perfil.maxRepeticiones || MAX_REPETICIONES;
+
+// Si una tabla por ONU trae menos filas que la de nombres (el agente corta un walk o responde vacío tras una
+// pérdida de paquete), se reintenta. oidDe(n) da el OID a leer (tabla completa o acotada a un puerto).
+const reintentarIncompletas = async (session, perfil, crudo, nombres, oidDe) => {
+  const esperadas = crudo.nombre.length;
+  for (const n of ['serie', 'fase', 'rxOlt'].filter(x => nombres.includes(x))) {
+    for (let intento = 0; crudo[n].length < esperadas && intento < REINTENTOS_TABLA; intento++) {
+      await new Promise(r => setTimeout(r, 1500));
+      const otra = await leerTabla(session, oidDe(n), maxRepDe(perfil));
+      if (otra.length > crudo[n].length) crudo[n] = otra;
+    }
+  }
+};
 
 // ── Potencias ópticas ONU (Rx/Tx) en segundo plano, por puerto ──
 // Solo ONUs en 'working' (el resto no tiene potencia útil). Se rellenan en el objeto cacheado.
 const leerPotenciasPuerto = async (session, perfil, pt) => {
-  const o = perfil.oids;
-  const rx = aMapa(o.rxOnu, await leerTabla(session, `${o.rxOnu}.${pt.ponIdx}`));
-  for (const on of pt.onus) if (on.grupo === 'working') on.rxOnu = P.potenciaOnu(rx.get(`${pt.ponIdx}.${on.onuId}${perfil.sufijoPotencia}`));
+  const working = pt.onus.filter(on => on.grupo === 'working');
+  const rx = await leerCeldas(session, perfil, 'rxOnu', pt.ponIdx, working.map(on => on.onuId));
+  for (const on of working) on.rxOnu = P.potenciaOnu(rx.get(`${pt.ponIdx}.${on.onuId}${perfil.sufijoPotencia}`));
 };
 const leerTxPuerto = async (session, perfil, pt) => {
-  const o = perfil.oids;
-  const tx = aMapa(o.txOnu, await leerTabla(session, `${o.txOnu}.${pt.ponIdx}`));
-  for (const on of pt.onus) if (on.grupo === 'working') on.txOnu = P.potenciaOnu(tx.get(`${pt.ponIdx}.${on.onuId}${perfil.sufijoPotencia}`));
+  const working = pt.onus.filter(on => on.grupo === 'working');
+  const tx = await leerCeldas(session, perfil, 'txOnu', pt.ponIdx, working.map(on => on.onuId));
+  for (const on of working) on.txOnu = P.potenciaOnu(tx.get(`${pt.ponIdx}.${on.onuId}${perfil.sufijoPotencia}`));
 };
 
+const potenciasFrescas = (pt) => !!pt.potenciasEn && Date.now() - Date.parse(pt.potenciasEn) < CACHE_MS;
+
+// Lectura de Rx/Tx de TODA la OLT (solo ZXAN). Cada paso toma el bloqueo de la OLT por separado, así una
+// lectura de puerto pedida por el usuario se cuela entre paso y paso en vez de esperar minutos.
 const lanzarPotencias = (olt, perfil, datos) => {
   datos.potenciasOnu = 'pendiente';
   const puertos = datos.slots.flatMap(s => s.puertos).filter(p => p.onus.some(o => o.grupo === 'working'));
@@ -205,11 +314,12 @@ const lanzarPotencias = (olt, perfil, datos) => {
     const limite = Date.now() + TIMEOUT_POTENCIAS;
     let fallos = 0;
     try {
-      // Primero Rx de todos los puertos (lo más importante), luego Tx.
+      // Primero Rx de todos los puertos (lo más importante), luego Tx. Los puertos leídos hace poco se saltan.
       for (const leer of [leerPotenciasPuerto, leerTxPuerto]) {
         for (const pt of puertos) {
           if (!vigente() || Date.now() > limite) { datos.potenciasOnu = 'parcial'; return; }
-          try { await leer(session, perfil, pt); } catch { fallos += 1; }
+          if (potenciasFrescas(pt)) continue;
+          try { await conOlt(olt.id, () => leer(session, perfil, pt)); } catch { fallos += 1; }
         }
       }
       datos.potenciasOnu = fallos ? 'parcial' : 'completa';
@@ -230,6 +340,7 @@ const leerDeOlt = async (olt, familia, perfil, { soloEstados = false } = {}) => 
   });
   try {
     const o = perfil.oids;
+    const maxRep = maxRepDe(perfil);
     // ZXAN: Rx/Tx ONU NO van aquí: el agente tarda ~0,2 s por ONU en esas tablas (≈55 s por tabla); se leen aparte, por puerto.
     // TITAN: esas tablas son rápidas (~3 s), se leen junto con el resto.
     // soloEstados (monitoreo): nombre, serie y fase; nunca potencias ni tablas pesadas.
@@ -239,19 +350,10 @@ const leerDeOlt = async (olt, familia, perfil, { soloEstados = false } = {}) => 
     // cuando recibe varios walks en paralelo sobre la misma sesión.
     const lectura = (async () => {
       const crudo = {};
-      for (const n of nombres) crudo[n] = await leerTabla(session, o[n]);
-      crudo.ifName = await leerTabla(session, P.OID_ESTANDAR.ifName);
-      crudo.ifOper = await leerTabla(session, P.OID_ESTANDAR.ifOperStatus);
-      // La tabla de nombres tiene una fila por ONU. El agente de la OLT a veces corta un walk
-      // (o responde vacío tras una pérdida de paquete): si una tabla por ONU trae menos filas, se reintenta.
-      const esperadas = crudo.nombre.length;
-      for (const n of ['serie', 'fase', 'rxOlt'].filter(x => nombres.includes(x))) {
-        for (let intento = 0; crudo[n].length < esperadas && intento < REINTENTOS_TABLA; intento++) {
-          await new Promise(r => setTimeout(r, 1500));
-          const otra = await leerTabla(session, o[n]);
-          if (otra.length > crudo[n].length) crudo[n] = otra;
-        }
-      }
+      for (const n of nombres) crudo[n] = await leerTabla(session, o[n], maxRep);
+      crudo.ifName = await leerTabla(session, P.OID_ESTANDAR.ifName, maxRep);
+      crudo.ifOper = await leerTabla(session, P.OID_ESTANDAR.ifOperStatus, maxRep);
+      await reintentarIncompletas(session, perfil, crudo, nombres, (n) => o[n]);
       return crudo;
     })();
     const crudo = await Promise.race([lectura, timeout]);
@@ -270,20 +372,13 @@ const leerDeOlt = async (olt, familia, perfil, { soloEstados = false } = {}) => 
   }
 };
 
-const leerArbol = async (olt, { refrescar = false } = {}) => {
-  const familia = P.familiaDeModelo(olt.modelo?.nombre);
-  if (!familia) throw errorSnmp('Modelo de OLT sin perfil SNMP', 'sin_perfil', 501);
-  const perfil = P.PERFILES[familia];
-  if (!perfil.validado) throw errorSnmp('Perfil SNMP de TITAN aún no validado', 'perfil_no_validado', 501);
-
-  const hit = cache.get(olt.id);
-  // Mientras las potencias se siguen leyendo, la caché no expira (evita reiniciar la lectura lenta).
-  if (!refrescar && hit && (Date.now() - hit.en < CACHE_MS || hit.datos.potenciasOnu === 'pendiente')) return hit.datos;
+// Lectura completa de la OLT (sin duplicar: si ya hay una en curso, se devuelve esa).
+const lanzarLectura = (olt, familia, perfil) => {
   if (enCurso.has(olt.id)) return enCurso.get(olt.id);
-
   const p = conCupo(async () => {
-    const slots = await leerDeOlt(olt, familia, perfil);
+    const slots = await conOlt(olt.id, () => leerDeOlt(olt, familia, perfil));
     await cruzarClientes(slots);
+    const hit = cache.get(olt.id);
     const datos = {
       olt: { id: olt.id, nombre: olt.nombre, modelo: olt.modelo?.nombre || null, familia },
       leidoEn: new Date().toISOString(),
@@ -299,17 +394,176 @@ const leerArbol = async (olt, { refrescar = false } = {}) => {
         if (!perfil.potenciasRapidas && v && on.grupo === 'working') { on.rxOnu = v.rxOnu; on.txOnu = v.txOnu; }
       }
     cache.set(olt.id, { en: Date.now(), datos });
+    errores.delete(olt.id);
     if (perfil.potenciasRapidas) datos.potenciasOnu = 'completa';
-    else lanzarPotencias(olt, perfil, datos);
+    // ZXAN: Rx/Tx de toda la OLT solo bajo demanda (pedirPotencias). Si ya se estaban leyendo, se reanuda.
+    else if (hit?.datos.potenciasOnu === 'pendiente') lanzarPotencias(olt, perfil, datos);
+    else datos.potenciasOnu = 'no_leidas';
     return datos;
+  }).catch((e) => {
+    errores.set(olt.id, { mensaje: e.message, codigo: e.codigo || 'sin_respuesta', en: Date.now() });
+    throw e;
   }).finally(() => enCurso.delete(olt.id));
   enCurso.set(olt.id, p);
   return p;
 };
 
+// Lectura completa esperando el resultado (uso interno: detalle de ONU).
+const leerArbol = async (olt, { refrescar = false } = {}) => {
+  const { familia, perfil } = perfilDe(olt);
+  const hit = cache.get(olt.id);
+  // Mientras las potencias se siguen leyendo, la caché no expira (evita reiniciar la lectura lenta).
+  if (!refrescar && hit && (Date.now() - hit.en < CACHE_MS || hit.datos.potenciasOnu === 'pendiente')) return hit.datos;
+  return lanzarLectura(olt, familia, perfil);
+};
+
+const errorReciente = (oltId) => {
+  const e = errores.get(oltId);
+  return e && Date.now() - e.en < REINTENTO_ERROR_MS ? e : null;
+};
+
+const baseDeBd = async (olt, familia, perfil) => {
+  let filas = [];
+  try { filas = await prisma.onuEstadoActual.findMany({ where: { oltId: olt.id } }); } catch { filas = []; }
+  const slots = armarArbolBase(perfil, filas);
+  if (!filas.length) return { slots, hay: false };
+  await cruzarClientes(slots);
+  const ult = filas.reduce((m, f) => Math.max(m, new Date(f.actualizadoEn).getTime()), 0);
+  return {
+    hay: slots.length > 0,
+    datos: {
+      olt: { id: olt.id, nombre: olt.nombre, modelo: olt.modelo?.nombre || null, familia },
+      leidoEn: new Date(ult).toISOString(),
+      origen: 'bd',
+      potenciasOnu: 'no_leidas',
+      slots,
+    },
+  };
+};
+
+// Respuesta inmediata del árbol: lo que haya (caché aunque esté vencida, o lo último guardado por el monitoreo)
+// y la lectura real corre en segundo plano. `actualizando` indica que todavía viene algo más fresco.
+const arbolRapido = async (olt, { refrescar = false } = {}) => {
+  const { familia, perfil } = perfilDe(olt);
+  const hit = cache.get(olt.id);
+  const reciente = errorReciente(olt.id);
+  const conError = (extra = {}) => ({ ...extra, errorLectura: !enCurso.has(olt.id) && errores.get(olt.id) ? { mensaje: errores.get(olt.id).mensaje, codigo: errores.get(olt.id).codigo } : null });
+
+  if (hit) {
+    const vencida = Date.now() - hit.en >= CACHE_MS && hit.datos.potenciasOnu !== 'pendiente';
+    if (!enCurso.has(olt.id) && (refrescar || (vencida && !reciente))) lanzarLectura(olt, familia, perfil).catch(() => {});
+    return { ...hit.datos, actualizando: enCurso.has(olt.id), ...conError() };
+  }
+
+  if (!enCurso.has(olt.id) && (refrescar || !reciente)) lanzarLectura(olt, familia, perfil).catch(() => {});
+  const base = await baseDeBd(olt, familia, perfil);
+  if (!base.hay) {
+    // Nada guardado todavía: no queda más que esperar la lectura real.
+    const datos = await (enCurso.get(olt.id) || lanzarLectura(olt, familia, perfil));
+    return { ...datos, actualizando: false, errorLectura: null };
+  }
+  return { ...base.datos, actualizando: enCurso.has(olt.id), ...conError() };
+};
+
+// Rx/Tx de toda la OLT bajo demanda (ZXAN). Necesita el árbol ya leído.
+const pedirPotencias = async (olt) => {
+  const { perfil } = perfilDe(olt);
+  const hit = cache.get(olt.id);
+  if (!hit) throw errorSnmp('Primero hay que leer la OLT', 'sin_arbol', 409);
+  if (perfil.potenciasRapidas) return { potenciasOnu: 'completa' };
+  if (hit.datos.potenciasOnu !== 'pendiente') lanzarPotencias(olt, perfil, hit.datos);
+  return { potenciasOnu: hit.datos.potenciasOnu };
+};
+
+// ── Lectura de UN puerto ──────────────────────────────────────
+const cachePuertos = new Map(); // `${oltId}|${slot}/${puerto}` → { en, puerto }
+const enCursoPuerto = new Map();
+
+const leerPuertoDeOlt = async (olt, perfil, slot, puerto, previo) => {
+  const session = crearSesion(olt);
+  session.on('error', () => {});
+  let temporizador;
+  const timeout = new Promise((_, rej) => {
+    temporizador = setTimeout(() => rej(errorSnmp('La OLT tardó demasiado en responder por SNMP', 'timeout', 504)), TIMEOUT_PUERTO);
+  });
+  try {
+    const o = perfil.oids;
+    const maxRep = maxRepDe(perfil);
+    const oidDe = (n) => P.oidDePuerto(perfil, n, slot, puerto);
+    const nombres = ['nombre', 'descripcion', 'tipo', 'serie', 'fase', 'rxOlt'];
+    const lectura = (async () => {
+      const crudo = {};
+      for (const n of nombres) crudo[n] = await leerTabla(session, oidDe(n), maxRep);
+      await reintentarIncompletas(session, perfil, crudo, nombres, oidDe);
+      // Rx/Tx ONU: solo de las ONUs working. TITAN: walk del puerto (rápido). ZXAN: GET por lotes (la OLT mide por fila).
+      const working = crudo.fase.filter(v => P.mapearEstado(perfil, Number(v.value)).grupo === 'working').map(v => Number(v.oid.split('.').pop()));
+      if (working.length) {
+        if (perfil.potenciasRapidas) for (const n of ['rxOnu', 'txOnu']) { nombres.push(n); crudo[n] = await leerTabla(session, oidDe(n), maxRep); }
+        else {
+          const ponIdx = P.ponIdxDe(perfil, slot, puerto);
+          for (const n of ['rxOnu', 'txOnu']) { nombres.push(n); crudo[n] = await leerCeldas(session, perfil, n, ponIdx, working); }
+        }
+      }
+      return crudo;
+    })();
+    const crudo = await Promise.race([lectura, timeout]);
+    const tablas = {};
+    for (const n of nombres) tablas[n] = crudo[n] instanceof Map ? crudo[n] : aMapa(o[n], crudo[n]);
+    for (const n of ['descripcion', 'tipo', 'rxOlt', 'rxOnu', 'txOnu']) if (!tablas[n]) tablas[n] = new Map();
+    return armarPuerto(perfil, slot, puerto, tablas, previo);
+  } catch (e) {
+    if (e.codigo) throw e;
+    throw errorSnmp('Sin respuesta SNMP de la OLT. Revisar GESTION-PERMITIDA, NAT UDP o comunidad', 'sin_respuesta', 504);
+  } finally {
+    clearTimeout(temporizador);
+    try { session.close(); } catch { /* sesión ya cerrada */ }
+  }
+};
+
+const envolverPuerto = (olt, familia, perfil, pt, leidoEn) => ({
+  olt: { id: olt.id, nombre: olt.nombre, modelo: olt.modelo?.nombre || null, familia },
+  leidoEn, slot: Number(pt.puerto.split('/')[1]), puerto: pt,
+});
+
+const leerPuerto = async (olt, slotRaw, puertoRaw, { refrescar = false } = {}) => {
+  const { familia, perfil } = perfilDe(olt);
+  const slot = Number(slotRaw), puerto = Number(puertoRaw);
+  if (!Number.isInteger(slot) || !Number.isInteger(puerto) || slot < 0 || slot > 255 || puerto < 0 || puerto > 255) {
+    throw errorSnmp('Puerto no válido', 'puerto_invalido', 400);
+  }
+  const clave = `${olt.id}|${slot}/${puerto}`;
+  const hit = cachePuertos.get(clave);
+  if (!refrescar && hit && Date.now() - hit.en < CACHE_PUERTO_MS) return envolverPuerto(olt, familia, perfil, hit.puerto, new Date(hit.en).toISOString());
+
+  // Si el árbol completo ya tiene este puerto con todo lo necesario, se sirve de ahí (sin molestar a la OLT).
+  const arbol = cache.get(olt.id);
+  if (!refrescar && arbol) {
+    const pt = buscarPuerto(arbol.datos.slots, slot, puerto);
+    const completo = pt && (perfil.potenciasRapidas || potenciasFrescas(pt) || !pt.onus.some(o => o.grupo === 'working'));
+    if (completo && (Date.now() - arbol.en < CACHE_PUERTO_MS || enCurso.has(olt.id))) return envolverPuerto(olt, familia, perfil, pt, arbol.datos.leidoEn);
+  }
+
+  if (enCursoPuerto.has(clave)) return enCursoPuerto.get(clave);
+  const p = (async () => {
+    const previo = buscarPuerto(cache.get(olt.id)?.datos.slots || [], slot, puerto);
+    const pt = await conOlt(olt.id, () => leerPuertoDeOlt(olt, perfil, slot, puerto, previo));
+    await cruzarClientes([{ slot, puertos: [pt] }]);
+    const ahora = new Date().toISOString();
+    pt.potenciasEn = ahora;
+    // Si justo hay una lectura completa terminando, se espera para fusionar sobre el árbol nuevo y no perder el puerto.
+    if (enCurso.has(olt.id)) await enCurso.get(olt.id).catch(() => {});
+    const c = cache.get(olt.id);
+    if (c) fusionarPuerto(c.datos.slots, pt);
+    cachePuertos.set(clave, { en: Date.now(), puerto: pt });
+    return envolverPuerto(olt, familia, perfil, pt, ahora);
+  })().finally(() => enCursoPuerto.delete(clave));
+  enCursoPuerto.set(clave, p);
+  return p;
+};
+
 // ── Lectura liviana de estados (monitoreo) ─────────────────────
 // Solo nombre, SN, fase e ifOperStatus. Nunca potencias. Misma cola global (máx. 3 OLT en paralelo)
-// y una sola lectura por OLT a la vez (también frente a leerArbol).
+// y una sola lectura por OLT a la vez (también frente a leerArbol y a las lecturas de puerto).
 const enCursoEstados = new Map(); // oltId → Promise
 
 const leerEstados = (olt) => {
@@ -320,10 +574,8 @@ const leerEstados = (olt) => {
   if (!perfil.validado) return Promise.reject(errorSnmp('Perfil SNMP aún no validado', 'perfil_no_validado', 501));
 
   const p = conCupo(async () => {
-    // Si hay un árbol completo leyéndose de esta OLT, se espera para no cargarla con dos lecturas a la vez.
-    if (enCurso.has(olt.id)) await enCurso.get(olt.id).catch(() => {});
     const t0 = Date.now();
-    const slots = await leerDeOlt(olt, familia, perfil, { soloEstados: true });
+    const slots = await conOlt(olt.id, () => leerDeOlt(olt, familia, perfil, { soloEstados: true }));
     const onus = [];
     const puertos = [];
     for (const s of slots) for (const pt of s.puertos) {
@@ -344,4 +596,7 @@ const detalleOnu = async (olt, slot, puerto, onuId, opts) => {
   return { olt: arbol.olt, leidoEn: arbol.leidoEn, puerto: pt.puerto, puertoNombre: pt.nombre, puertoEstado: pt.estado, onu };
 };
 
-module.exports = { crearSesion, probar, leerArbol, leerEstados, detalleOnu, armarArbol, aMapa, clientesPorSerie };
+module.exports = {
+  crearSesion, probar, leerArbol, arbolRapido, leerPuerto, pedirPotencias, leerEstados, detalleOnu,
+  armarArbol, armarArbolBase, armarPuerto, fusionarPuerto, aMapa, clientesPorSerie,
+};
