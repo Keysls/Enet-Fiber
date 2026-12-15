@@ -7,10 +7,13 @@ import { oltApi, monitoreoApi } from '../services/api';
 import { useAuthStore } from '../store/auth.store';
 import { Card, Btn, Select, Input, Modal, Spinner, Empty } from '../components/ui';
 import { colorEstado } from '../components/monitoreo/HistorialOnu';
+import { useResumenAlertasOlt } from '../hooks/useResumenAlertasOlt';
 import { fechaHoraPeru, haceCuanto, duracion, TIPOS_ALERTA } from '../utils/monitoreo';
 
 const ICONOS = { CAJA: Boxes, PUERTO: Cable, TARJETA: Cpu, CORTE_LUZ: ZapOff, OLT_SIN_RESPUESTA: ServerOff };
 const PAGE_SIZE = 20;
+const TIPO_SNMP = 'OLT_SIN_RESPUESTA';
+const TIPOS_EQUIPOS = Object.entries(TIPOS_ALERTA).filter(([k]) => k !== TIPO_SNMP);
 
 function ModalConfig({ open, onClose }) {
   const qc = useQueryClient();
@@ -117,6 +120,7 @@ export default function AlertasOlt() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [params] = useSearchParams();
+  const [pestana, setPestana] = useState('equipos'); // 'equipos' | 'snmp'
   const [estado, setEstado] = useState('activas');
   const [oltId, setOltId] = useState('');
   const [tipo, setTipo] = useState('');
@@ -126,14 +130,16 @@ export default function AlertasOlt() {
   const [abierta, setAbierta] = useState(params.get('alerta'));
   const [config, setConfig] = useState(false);
 
+  const { data: resumen } = useResumenAlertasOlt();
+  const esSnmp = pestana === 'snmp';
   const { data: olts = [] } = useQuery({ queryKey: ['snmp-olts'], queryFn: () => oltApi.snmpOlts().then(r => r.data) });
   const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: ['monitoreo-alertas', estado, oltId, tipo, desde, hasta, page],
+    queryKey: ['monitoreo-alertas', pestana, estado, oltId, tipo, desde, hasta, page],
     refetchInterval: 60000,
     placeholderData: (prev) => prev,
     queryFn: () => monitoreoApi.alertas({
       estado, page, pageSize: PAGE_SIZE,
-      ...(oltId && { oltId }), ...(tipo && { tipo }), ...(desde && { desde }), ...(hasta && { hasta }),
+      ...(oltId && { oltId }), ...(esSnmp ? { tipo: TIPO_SNMP } : tipo && { tipo }), ...(desde && { desde }), ...(hasta && { hasta }),
     }).then(r => r.data),
   });
 
@@ -158,6 +164,7 @@ export default function AlertasOlt() {
     if (a.puerto) q.set('puerto', a.puerto);
     navigate(`/monitoreo-olt?${q.toString()}`);
   };
+  const cambiarPestana = (p) => { setPestana(p); setTipo(''); setPage(1); setAbierta(null); };
   const cambiar = (set) => (e) => { set(e.target.value); setPage(1); };
   const items = data?.items || [];
   const paginas = Math.max(1, Math.ceil((data?.total || 0) / PAGE_SIZE));
@@ -175,6 +182,24 @@ export default function AlertasOlt() {
         )}
       </div>
 
+      <div style={{ display: 'flex', gap: 6, borderBottom: '1px solid var(--border)' }}>
+        {[
+          { id: 'equipos', label: 'Caídas y equipos', n: resumen?.activas },
+          { id: 'snmp', label: 'Conexión SNMP', n: resumen?.sinRespuesta },
+        ].map(t => (
+          <button key={t.id} onClick={() => cambiarPestana(t.id)} style={{
+            padding: '8px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', background: 'transparent', border: 'none',
+            color: pestana === t.id ? 'var(--accent)' : 'var(--txt-3)',
+            borderBottom: pestana === t.id ? '2px solid var(--accent)' : '2px solid transparent', marginBottom: -1,
+          }}>
+            {t.label}
+            <span style={{ marginLeft: 8, fontSize: 11, padding: '1px 8px', borderRadius: 10,
+              color: t.n ? 'var(--red)' : 'var(--txt-3)', background: t.n ? 'var(--red-bg)' : 'var(--bg-2)' }}>{t.n || 0}</span>
+          </button>
+        ))}
+      </div>
+      {esSnmp && <div style={{ fontSize: 12, color: 'var(--txt-3)' }}>OLTs que no respondieron por SNMP. No generan notificación ni cuentan en el contador del menú.</div>}
+
       <Card>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div style={{ minWidth: 130 }}>
@@ -188,12 +213,14 @@ export default function AlertasOlt() {
               {olts.map(o => <option key={o.id} value={o.id}>{o.nombre}</option>)}
             </Select>
           </div>
-          <div style={{ minWidth: 170 }}>
-            <Select label="Tipo" value={tipo} onChange={cambiar(setTipo)}>
-              <option value="">Todos los tipos</option>
-              {Object.entries(TIPOS_ALERTA).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-            </Select>
-          </div>
+          {!esSnmp && (
+            <div style={{ minWidth: 170 }}>
+              <Select label="Tipo" value={tipo} onChange={cambiar(setTipo)}>
+                <option value="">Todos los tipos</option>
+                {TIPOS_EQUIPOS.map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              </Select>
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             <label style={lbl}>Desde</label><input type="date" value={desde} onChange={cambiar(setDesde)} style={campoFecha} />
           </div>

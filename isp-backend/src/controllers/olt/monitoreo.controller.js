@@ -79,7 +79,8 @@ const listarAlertas = async (req, res, next) => {
       ...(estado !== 'todas' && { resueltaEn: null }),
       ...(oltId && { oltId: { in: await idsDelGrupo(oltId) } }),
       ...(permitidas && { oltId: oltId ? { in: (await idsDelGrupo(oltId)).filter(i => permitidas.includes(i)) } : { in: permitidas } }),
-      ...(TIPOS.includes(tipo) && { tipo }),
+      // Sin tipo: "OLT sin respuesta" queda fuera (tiene su propia pestaña, se pide con tipo=OLT_SIN_RESPUESTA)
+      ...(TIPOS.includes(tipo) ? { tipo } : { tipo: { notIn: L.TIPOS_SOLO_CONEXION } }),
       ...((desde || hasta) && { creadaEn: { ...(desde && { gte: desde }), ...(hasta && { lte: hasta }) } }),
     };
     const [total, filas] = await Promise.all([
@@ -100,8 +101,10 @@ const resumenAlertas = async (req, res, next) => {
     const grupos = await prisma.oltAlerta.groupBy({ by: ['tipo'], where, _count: { _all: true } });
     const porTipo = Object.fromEntries(TIPOS.map(t => [t, 0]));
     for (const g of grupos) porTipo[g.tipo] = g._count._all;
-    const sinVer = await prisma.oltAlerta.count({ where: { ...where, vistaEn: null } });
-    res.json({ activas: Object.values(porTipo).reduce((a, b) => a + b, 0), sinVer, porTipo });
+    // activas y sinVer (badge y aviso) no cuentan "OLT sin respuesta"; sinRespuesta alimenta la pestaña Conexión SNMP
+    const sinVer = await prisma.oltAlerta.count({ where: { ...where, vistaEn: null, tipo: { notIn: L.TIPOS_SOLO_CONEXION } } });
+    const activas = Object.entries(porTipo).filter(([t]) => L.generaNotificacion(t)).reduce((a, [, n]) => a + n, 0);
+    res.json({ activas, sinVer, porTipo, sinRespuesta: porTipo.OLT_SIN_RESPUESTA });
   } catch (err) { next(err); }
 };
 

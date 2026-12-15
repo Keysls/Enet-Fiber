@@ -81,6 +81,7 @@ const textoTelegram = (alerta, olt, sedeNombre) => {
 // ── Notificaciones ────────────────────────────────────────────
 // La campana del NOC lee la tabla notificaciones (visible para SUPERADMIN y OPERADOR_NOC; el resto de roles excluye OLT_ALERTA).
 const notificarAlerta = async (alerta, olt) => {
+  if (!L.generaNotificacion(alerta.tipo)) return; // "OLT sin respuesta" solo queda como alerta (pestaña Conexión SNMP)
   try {
     // OLT compartida entre sedes: una sola alerta, con el nombre de todas las sedes donde está registrada
     const g = await OC.resolver(olt.id);
@@ -109,6 +110,7 @@ const nombreOlt = async (olt) => {
 };
 
 const notificarResuelta = async (alerta, olt, motivo) => {
+  if (!L.generaNotificacion(alerta.tipo)) return;
   try {
     const nombre = await nombreOlt(olt);
     const texto = `Resuelta: ${TIPOS_TEXTO[alerta.tipo] || alerta.tipo} en ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''} (${motivo})`;
@@ -298,5 +300,5 @@ const limpiarRetencion = async () => {
 
 module.exports = {
   leerConfig, guardarConfig, procesarLectura, registrarFallo, leerYProcesar, oltsMonitoreables, limpiarRetencion,
-  enviarTelegram, textoTelegram, MIN_ENTRE_LECTURAS_MS,
+  enviarTelegram, textoTelegram, notificarAlerta, notificarResuelta, MIN_ENTRE_LECTURAS_MS,
 };

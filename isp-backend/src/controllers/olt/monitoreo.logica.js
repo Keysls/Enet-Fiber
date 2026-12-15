@@ -218,6 +218,10 @@ const detectarAlertas = ({ oltNombre = 'OLT', lectura, eventos = [], recientes =
 const evaluarFalloOlt = ({ fallosConsecutivos, abierta }) =>
   (fallosConsecutivos >= FALLOS_PARA_ALERTA && !abierta ? 'crear' : 'nada');
 
+// Tipos que no generan notificación ni Telegram ni cuentan en el contador/aviso: solo se ven en la pestaña "Conexión SNMP"
+const TIPOS_SOLO_CONEXION = ['OLT_SIN_RESPUESTA'];
+const generaNotificacion = (tipo) => !TIPOS_SOLO_CONEXION.includes(tipo);
+
 // ── Línea de tiempo ───────────────────────────────────────────
 // eventos: ascendentes por fecha [{estadoAnterior, estadoNuevo, ocurridoEn}]. Devuelve [{desde, hasta, estado}]
 // dentro de [desde, hasta]. actual: { estado, desde } (estado vigente desde cuándo).
@@ -248,5 +252,5 @@ const contarCaidas = (eventos) => eventos.filter(e => e.estadoAnterior === WORKI
 module.exports = {
   WORKING, VENTANA_MIN, FRACCION_RESOLVER, FALLOS_PARA_ALERTA, CONFIG_PREDETERMINADA,
   normalizarConfig, validarConfig, claveOnu, compararEstados, resumenPorPuerto, detectarAlertas,
-  evaluarFalloOlt, armarSegmentos, contarCaidas,
+  evaluarFalloOlt, armarSegmentos, contarCaidas, TIPOS_SOLO_CONEXION, generaNotificacion,
 };

@@ -195,3 +195,44 @@ test('traps: asociar OLT por IP (NAT), afinar por nombre, serializar varbinds', 
   assert.strictEqual(s[0].texto, 'AB');
   assert.strictEqual(s[1].valor, 5);
 });
+
+test('OLT_SIN_RESPUESTA no genera notificación ni Telegram; el resto sí', () => {
+  assert.strictEqual(L.generaNotificacion('OLT_SIN_RESPUESTA'), false);
+  for (const t of ['CAJA', 'PUERTO', 'TARJETA', 'CORTE_LUZ']) assert.strictEqual(L.generaNotificacion(t), true);
+});
+
+test('notificarAlerta / notificarResuelta ignoran OLT_SIN_RESPUESTA (sin tocar BD)', async () => {
+  const prisma = require('../src/utils/prisma');
+  const svc = require('../src/controllers/olt/monitoreo.service');
+  let llamadas = 0;
+  const orig = prisma.notificacion.create;
+  prisma.notificacion.create = async () => { llamadas++; return {}; };
+  try {
+    await svc.notificarAlerta({ tipo: 'OLT_SIN_RESPUESTA', mensaje: 'x' }, { id: 'o', nombre: 'OLT' });
+    await svc.notificarResuelta({ tipo: 'OLT_SIN_RESPUESTA' }, { id: 'o', nombre: 'OLT' }, 'm');
+    assert.strictEqual(llamadas, 0);
+  } finally { prisma.notificacion.create = orig; }
+});
+
+test('el resumen excluye OLT_SIN_RESPUESTA de activas/sinVer y el listado la oculta sin tipo', async () => {
+  const prisma = require('../src/utils/prisma');
+  const ctrl = require('../src/controllers/olt/monitoreo.controller');
+  const origG = prisma.oltAlerta.groupBy, origC = prisma.oltAlerta.count, origF = prisma.oltAlerta.findMany;
+  const origO = prisma.olt.findMany; prisma.olt.findMany = async () => [];
+  let whereSinVer, whereLista;
+  prisma.oltAlerta.groupBy = async () => [{ tipo: 'CAJA', _count: { _all: 2 } }, { tipo: 'OLT_SIN_RESPUESTA', _count: { _all: 3 } }];
+  prisma.oltAlerta.count = async ({ where }) => { whereSinVer = where; return 1; };
+  prisma.oltAlerta.findMany = async ({ where }) => { whereLista = where; return []; };
+  const res = () => { const r = { json: (b) => { r.body = b; } }; return r; };
+  try {
+    const r = res();
+    await ctrl.resumenAlertas({ usuario: { rol: 'SUPERADMIN' } }, r, (e) => { throw e; });
+    assert.strictEqual(r.body.activas, 2);
+    assert.strictEqual(r.body.sinRespuesta, 3);
+    assert.deepStrictEqual(whereSinVer.tipo, { notIn: ['OLT_SIN_RESPUESTA'] });
+    await ctrl.listarAlertas({ usuario: { rol: 'SUPERADMIN' }, query: {} }, res(), (e) => { throw e; });
+    assert.deepStrictEqual(whereLista.tipo, { notIn: ['OLT_SIN_RESPUESTA'] });
+    await ctrl.listarAlertas({ usuario: { rol: 'SUPERADMIN' }, query: { tipo: 'OLT_SIN_RESPUESTA' } }, res(), (e) => { throw e; });
+    assert.strictEqual(whereLista.tipo, 'OLT_SIN_RESPUESTA');
+  } finally { prisma.oltAlerta.groupBy = origG; prisma.oltAlerta.count = origC; prisma.oltAlerta.findMany = origF; prisma.olt.findMany = origO; }
+});
