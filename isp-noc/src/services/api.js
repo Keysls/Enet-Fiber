@@ -113,6 +113,7 @@ export const ordenesApi = {
   stats:        (params)         => api.get('/ordenes/stats', { params }),
   notificaciones: (params)       => api.get('/ordenes/notificaciones', { params }),
   ponerWan:     (id, data)       => api.patch(`/ordenes/${id}/datos-wan`, data),
+  verificarIpWan: (ip, excluir)  => api.get('/ordenes/ip-wan/verificar', { params: { ip, excluir } }),
   actualizar:   (id, data)       => api.patch(`/ordenes/${id}/datos`, data),
   historialWan: (usuarioId)      => api.get(`/ordenes/historial-wan?nocUsuarioId=${usuarioId}`),
   asignar:      (id, tecnicoId)  => api.patch(`/ordenes/${id}/asignar`, { tecnicoId }),

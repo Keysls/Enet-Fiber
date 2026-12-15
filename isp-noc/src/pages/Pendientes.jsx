@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { ordenesApi } from '../services/api';
 import { withSede } from '../utils/helpers';
 import { useAuthStore } from '../store/auth.store';
-import { Card, Btn, Empty, Spinner } from '../components/ui';
+import { Card, Btn, Empty, Spinner, Modal } from '../components/ui';
 import { fmtFecha, TIPO_COLOR, parsearTextoManual } from '../utils/helpers';
 import { useTiposOrden } from '../hooks/useTiposOrden';
 import Drawer from '../components/ui/DrawerOrdenNoc';
@@ -53,6 +53,7 @@ function DrawerWan({ open, onClose, orden, tiposTecnico, tipoLabelFn }) {  const
   const setW = (k, v) => setWan(p => ({ ...p, [k]: v }));
   const [erroresWan, setErroresWan] = useState({});
   const esEdicion = !!orden?.ipWan || !!orden?.usaPppoe;
+  const [ipRepetida, setIpRepetida] = useState(null); // { ip, usos } cuando hay que confirmar
 
   React.useEffect(() => {
     if (open && orden) {
@@ -70,13 +71,14 @@ function DrawerWan({ open, onClose, orden, tiposTecnico, tipoLabelFn }) {  const
       setTextoPegado('');
       setParsedPreview(null);
       setErroresWan({});
+      setIpRepetida(null);
       setEditandoDatos(false);
       setMostrarPegar(false);
     }
   }, [open, orden]);
 
   const mutActualizar = useMutation({
-    mutationFn: () => {
+    mutationFn: (confirmarRepetida = false) => {
       const cambios = {};
       if (datos.abonado     !== orden.abonado)     cambios.abonado     = datos.abonado;
       if (datos.contrato    !== orden.contrato)    cambios.contrato    = datos.contrato;
@@ -89,6 +91,7 @@ function DrawerWan({ open, onClose, orden, tiposTecnico, tipoLabelFn }) {  const
       return ordenesApi.ponerWan(orden.id, {
         ...wan,
         usaPppoe,
+        ...(confirmarRepetida && { confirmarRepetida: true }),
         ...(Object.keys(cambios).length > 0 && { datos: cambios }),
       });
     },
@@ -99,11 +102,17 @@ function DrawerWan({ open, onClose, orden, tiposTecnico, tipoLabelFn }) {  const
       qc.invalidateQueries(['noc-stats']);
       onClose();
     },
-    onError: e => toast.error(e.response?.data?.error || 'Error al guardar'),
+    onError: e => {
+      if (e.response?.status === 409 && e.response?.data?.repetida) {
+        setIpRepetida({ ip: wan.ipWan.trim(), usos: e.response.data.usos || [] });
+        return;
+      }
+      toast.error(e.response?.data?.error || 'Error al guardar');
+    },
   });
 
   const validarIp = ip => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip);
-  const handleConfirmar = () => {
+  const handleConfirmar = async () => {
     const e = {};
     if (usaPppoe) {
       if (!wan.pppoeUser.trim())     e.pppoeUser     = 'Usuario obligatorio';
@@ -115,7 +124,17 @@ function DrawerWan({ open, onClose, orden, tiposTecnico, tipoLabelFn }) {  const
     }
     if (Object.keys(e).length) { setErroresWan(e); return; }
     setErroresWan({});
-    mutActualizar.mutate();
+    // Avisa si la IP ya la usa otro cliente (el servidor también lo comprueba)
+    if (!usaPppoe) {
+      try {
+        const { data } = await ordenesApi.verificarIpWan(wan.ipWan.trim(), orden.id);
+        if (data.repetida) { setIpRepetida({ ip: data.ip, usos: data.usos }); return; }
+      } catch (err) {
+        if (err.response?.status === 400) { setErroresWan({ ipWan: 'IP inválida' }); return; }
+        // si la comprobación falla por otra causa, el servidor volverá a validar al guardar
+      }
+    }
+    mutActualizar.mutate(false);
   };
 
   if (!orden) return null;
@@ -446,6 +465,24 @@ function DrawerWan({ open, onClose, orden, tiposTecnico, tipoLabelFn }) {  const
         </button>
 
       </div>
+      <Modal open={!!ipRepetida} onClose={() => setIpRepetida(null)} title="Esta IP ya está en uso" width={460}>
+        <div style={{ fontSize: 13, color: 'var(--txt)', lineHeight: 1.5 }}>
+          La IP <strong>{ipRepetida?.ip}</strong> ya la usa:
+          <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
+            {(ipRepetida?.usos || []).map((u, i) => (
+              <li key={i}>
+                {u.cliente}{u.contrato ? ` (contrato ${u.contrato})` : ''}
+                {u.sede ? ` · ${u.sede}` : ''}{u.orden ? ` · orden ${u.orden}` : ''}
+              </li>
+            ))}
+          </ul>
+          ¿Igual quieres asignarla?
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+          <Btn variant="ghost" onClick={() => setIpRepetida(null)}>Cancelar</Btn>
+          <Btn loading={mutActualizar.isPending || mutActualizar.isLoading} onClick={() => { setIpRepetida(null); mutActualizar.mutate(true); }}>Sí, usarla igual</Btn>
+        </div>
+      </Modal>
     </Drawer>
   );
 }

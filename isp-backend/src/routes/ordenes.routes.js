@@ -11,6 +11,7 @@ router.get('/stats',         requireRol('SUPERADMIN', 'OPERADOR_NOC', 'ADMIN', '
 router.get('/reportes',      requireRol('SUPERADMIN', 'ADMIN', 'SECRETARIA', 'SUPERVISOR', 'GERENTE'),   ctrl.reportes);
 router.get('/historial-wan', requireRol('SUPERADMIN', 'OPERADOR_NOC', 'ADMIN', 'SECRETARIA'), ctrl.historialWan);
 router.get('/notificaciones', requireRol('SUPERADMIN', 'OPERADOR_NOC', 'ADMIN', 'SECRETARIA'), ctrl.notificaciones);
+router.get('/ip-wan/verificar', requireRol('SUPERADMIN', 'OPERADOR_NOC'), ctrl.verificarIp);
 router.get('/exportar',       requireRol('SUPERADMIN', 'OPERADOR_NOC', 'ADMIN', 'SECRETARIA', 'SUPERVISOR', 'GERENTE'), ctrl.exportarCsv);
 
 // Importar Excel

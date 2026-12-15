@@ -13,6 +13,7 @@ const {
 } = require('../utils/tipoOrden');
 const { sedesQueAtiende, filtroSedes, puedeAtender, tecnicoPuedeAtender, tecnicoTrabajaEn, sedesPoolTecnico } = require('../utils/sedeApoyo');
 const { esGerente } = require('../utils/alcance');
+const { normalizarIp, buscarUsosIp } = require('../utils/ipWan');
 
 // Tipos que el NOC PUEDE completar opcionalmente (sin técnico)
 const TIPOS_NOC_OPCIONAL = ['RECONEXION_I', 'RECONEXION_D'];
@@ -774,10 +775,25 @@ const cambiarTecnico = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// ── GET /api/ordenes/ip-wan/verificar?ip=X&excluir=<ordenId> (NOC) ──
+const verificarIp = async (req, res, next) => {
+  try {
+    const ip = normalizarIp(req.query.ip);
+    if (!ip) return res.status(400).json({ error: 'La IP no tiene un formato válido' });
+    let excluir = {};
+    if (req.query.excluir) {
+      const o = await prisma.ordenServicio.findUnique({ where: { id: String(req.query.excluir) }, select: { id: true, contrato: true, sedeId: true } });
+      if (o) excluir = { ordenId: o.id, contrato: o.contrato, sedeId: o.sedeId };
+    }
+    const usos = await buscarUsosIp(prisma, ip, excluir);
+    res.json({ ip, repetida: usos.length > 0, usos });
+  } catch (err) { next(err); }
+};
+
 // ── PATCH /api/ordenes/:id/datos-wan (NOC) ────────────────────
 const ponerWan = async (req, res, next) => {
   try {
-    const { usaPppoe, pppoeUser, pppoePassword, ipWan, mascara, gateway, datos } = req.body;
+    const { usaPppoe, pppoeUser, pppoePassword, ipWan, mascara, gateway, datos, confirmarRepetida } = req.body;
 
     let datosWan;
     if (usaPppoe) {
@@ -794,11 +810,23 @@ const ponerWan = async (req, res, next) => {
     } else {
       if (!ipWan || !mascara || !gateway)
         return res.status(400).json({ error: 'ipWan, mascara y gateway son requeridos' });
-      datosWan = { usaPppoe: false, ipWan, mascara, gateway, pppoeUser: null, pppoePassword: null };
+      const ipLimpia = normalizarIp(ipWan);
+      if (!ipLimpia) return res.status(400).json({ error: 'La IP WAN no tiene un formato válido' });
+      datosWan = { usaPppoe: false, ipWan: ipLimpia, mascara, gateway, pppoeUser: null, pppoePassword: null };
     }
 
     const orden = await prisma.ordenServicio.findUnique({ where: { id: req.params.id } });
     if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
+
+    // IP repetida: avisa sin bloquear (se guarda si el NOC confirma)
+    let ipRepetidaConfirmada = null;
+    if (datosWan.ipWan) {
+      const usos = await buscarUsosIp(prisma, datosWan.ipWan, { ordenId: orden.id, contrato: orden.contrato, sedeId: orden.sedeId });
+      if (usos.length) {
+        if (confirmarRepetida !== true) return res.status(409).json({ error: 'IP repetida', repetida: true, usos });
+        ipRepetidaConfirmada = usos.length;
+      }
+    }
 
     if (!['PENDIENTE_NOC', 'PENDIENTE_TECNICO'].includes(orden.estado))
       return res.status(422).json({ error: `Estado inválido: ${orden.estado}` });
@@ -853,7 +881,7 @@ const ponerWan = async (req, res, next) => {
     });
 
     await prisma.logActividad.create({
-      data: { usuarioId: req.usuario.id, accion: 'PONER_WAN_NOC', tabla: 'ordenes_servicio', registroId: orden.id, detalles: { ...datosWan, datosActualizados: !!datos }, ip: req.ip },
+      data: { usuarioId: req.usuario.id, accion: 'PONER_WAN_NOC', tabla: 'ordenes_servicio', registroId: orden.id, detalles: { ...datosWan, datosActualizados: !!datos, ...(ipRepetidaConfirmada && { ipRepetidaConfirmada }) }, ip: req.ip },
     });
 
     res.json({ orden: actualizada, mensaje: 'WAN configurada. Orden enviada al técnico.' });
@@ -1485,7 +1513,7 @@ const papelera = async (req, res, next) => {
 
 module.exports = {
   listar, obtener, subirExcel, confirmarExcel, crear,
-  asignar, cambiarTecnico, ponerWan, nocCompletar, aceptar, cambiarEstado,
+  asignar, cambiarTecnico, ponerWan, verificarIp, nocCompletar, aceptar, cambiarEstado,
   stats, actualizarDatos, historialWan, reportes, notificaciones,
   eliminar, restaurar, papelera, upsertContratoDesdeOrden,wanHeredableDelContrato,
   camposWanHeredada,
