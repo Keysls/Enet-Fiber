@@ -1916,7 +1916,7 @@ const registrarRetiro = async (req, res, next) => {
       if (it?.tipoEquipo === 'ONU' && it.codigoPon) {
         const { codigo, existente, validacion } = await resolverCodigoOnu(prisma, it.codigoPon, { tecnicoId: tecnico.id, productoId: it.productoId ? Number(it.productoId) : null });
         const guardado = codigo || String(it.codigoPon).trim();
-        if (!validacion.valido && !existente) anotarFueraDeFormato(req, { origen: 'stock.mi-retiro', entrada: it.codigoPon, guardado, validacion, ordenId });
+        if (!validacion.valido && !existente) anotarFueraDeFormato(req, { origen: 'stock.mi-retiro', entrada: it.codigoPon, guardado, validacion, ordenId, productoId: it.productoId });
         itemsRetiro.push({ ...it, codigoPon: guardado });
       } else itemsRetiro.push(it);
     }

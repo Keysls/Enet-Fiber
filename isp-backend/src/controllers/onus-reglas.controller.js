@@ -138,7 +138,7 @@ const probar = async (req, res, next) => {
 };
 
 // GET /api/onus/codigos-por-revisar
-// ONUs cuyo código no cumple las reglas activas + lo que la app guardó fuera de formato (log).
+// ONUs cuyo modelo tiene reglas activas vinculadas y su código no las cumple + lo que la app guardó fuera de formato (log) con esa misma condición.
 const porRevisar = async (req, res, next) => {
   try {
     const reglas = await obtenerReglas();
@@ -166,7 +166,10 @@ const porRevisar = async (req, res, next) => {
       ? await prisma.onu.findMany({ where: { codigoPon: { in: guardadosApp, mode: 'insensitive' } }, select: { codigoPon: true } })
       : [];
     const codigosOnus = new Set(enInventario.map(o => String(o.codigoPon).toUpperCase()));
-    const soloApp = [...deApp.entries()].filter(([g]) => !codigosOnus.has(g)).slice(0, 100).map(([g, l]) => ({
+    // Solo si el producto (guardado en el log) tiene reglas activas vinculadas y el código no las cumple; los logs viejos sin producto no cuentan
+    const incumple = (l) => l.detalles?.productoId
+      && !core.validarCodigoOnu(l.detalles.guardado, reglas, { productoId: Number(l.detalles.productoId) }).valido;
+    const soloApp = [...deApp.entries()].filter(([g, l]) => !codigosOnus.has(g) && incumple(l)).slice(0, 100).map(([g, l]) => ({
       codigo: l.detalles?.guardado, entrada: l.detalles?.entrada, origen: l.detalles?.origen, motivo: l.detalles?.motivo, fecha: l.createdAt,
     }));
 

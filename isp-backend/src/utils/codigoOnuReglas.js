@@ -2,7 +2,8 @@
 // MISMO archivo en isp-backend/src/utils/codigoOnuReglas.js (CommonJS, generado), isp-admin y isp-noc (ESM).
 // Una regla: { id, nombre, prefijo, largoTotal, caracteres: 'HEX'|'ALFANUM'|'DIGITOS', ejemplo,
 //              convertirHex16, activo, productoIds: [] }
-// Si el producto de la ONU tiene reglas vinculadas, el código debe cumplir una de ESAS; si no, cualquier regla activa.
+// Una regla aplica SOLO a los productos (modelos) vinculados a ella. Si el producto tiene reglas activas vinculadas,
+// el código debe cumplir una de ESAS; si no tiene (o no se conoce el producto), no se valida el formato: solo se normaliza.
 
 const CHARSET = { HEX: /^[0-9A-F]*$/, ALFANUM: /^[0-9A-Z]*$/, DIGITOS: /^[0-9]*$/ };
 const DESC = { HEX: '(0-9, A-F)', ALFANUM: '(letras y números)', DIGITOS: '(solo dígitos)' };
@@ -43,15 +44,12 @@ function convertir16Hex(cod, reglas) {
   return r ? cand : null;
 }
 
-// Reglas que aplican según el producto: las vinculadas a él, o todas las activas si no tiene
+// Reglas que aplican según el producto: solo las activas vinculadas a él (sin producto o sin vínculos: ninguna)
 function reglasDeAlcance(reglas, productoId) {
   const activas = (reglas || []).filter(r => r.activo !== false);
   const pid = productoId == null ? null : Number(productoId);
-  if (pid != null) {
-    const vinc = activas.filter(r => (r.productoIds || []).map(Number).includes(pid));
-    if (vinc.length) return { alcance: vinc, activas, vinculadas: true };
-  }
-  return { alcance: activas, activas, vinculadas: false };
+  const alcance = pid == null ? [] : activas.filter(r => (r.productoIds || []).map(Number).includes(pid));
+  return { alcance, activas, vinculadas: alcance.length > 0 };
 }
 
 function puntaje(cod, r) {
@@ -87,8 +85,9 @@ function validarCodigoOnu(entrada, reglas, { productoId = null } = {}) {
   let cod = normalizarCodigoOnu(entrada);
   if (!cod) return { valido: false, normalizado: '', error: 'Escribe el código de la ONU (ej. OPTI577A015F).' };
 
-  const { alcance, activas, vinculadas } = reglasDeAlcance(reglas, productoId);
-  if (activas.length === 0) return { valido: true, normalizado: cod, regla: null, convertido: false };
+  const { alcance, activas } = reglasDeAlcance(reglas, productoId);
+  // Sin reglas vinculadas al modelo (o modelo desconocido): solo se normaliza
+  if (alcance.length === 0) return { valido: true, normalizado: cod, regla: null, convertido: false };
 
   let convertido = false;
   const conv = convertir16Hex(cod, alcance);
@@ -112,14 +111,10 @@ function validarCodigoOnu(entrada, reglas, { productoId = null } = {}) {
   let error = `${mensajeRegla(cercana)}. Este código ${detalle}.`;
 
   // El código sirve para otra regla activa, pero no para las de este modelo
-  if (vinculadas) {
-    const otra = activas.find(r => !alcance.includes(r) && cumpleRegla(cod, r));
-    if (otra) {
-      const prefs = [...new Set(alcance.map(r => r.prefijo || r.nombre))].join(' / ');
-      error += ` Ojo: este modelo usa ${prefs}…, y el código escrito parece de ${otra.nombre}.`;
-    }
-  } else if (/^[A-Z]{4}[0-9A-F]{8}$/.test(cod) && !activas.some(r => r.prefijo === cod.slice(0, 4))) {
-    error = `La marca "${cod.slice(0, 4)}" no está registrada. Permitidas: ${[...new Set(activas.map(r => r.prefijo).filter(Boolean))].join(', ')}. Si es una marca nueva, pide a un SUPERADMIN que la agregue en Reglas de códigos ONU.`;
+  const otra = activas.find(r => !alcance.includes(r) && cumpleRegla(cod, r));
+  if (otra) {
+    const prefs = [...new Set(alcance.map(r => r.prefijo || r.nombre))].join(' / ');
+    error += ` Ojo: este modelo usa ${prefs}…, y el código escrito parece de ${otra.nombre}.`;
   }
 
   // O → 0, I/L → 1 en la parte que debe ser hex

@@ -2,7 +2,7 @@ import React from 'react';
 import { useReglasOnu, useValidadorOnu } from '../hooks/useReglasOnu';
 import { reglasDeAlcance, mensajeRegla } from '../utils/codigoOnu';
 
-// Validación del código PON de una ONU (reglas por modelo). null = no hay reglas, no se valida.
+// Validación del código PON de una ONU (reglas por modelo). null = no hay reglas cargadas; si el modelo no tiene reglas vinculadas, valida siempre (solo normaliza).
 export function useValidarCodigoOnu(valor, productoId) {
   const validar = useValidadorOnu(productoId);
   return validar(valor);
@@ -27,6 +27,8 @@ export function AvisoCodigoOnu({ valor = '', productoId, compacto = false, soloF
   }
   if (!v) return null;
   if (v.valido) {
+    // Modelo sin reglas vinculadas: no hay formato que avisar, solo se normaliza
+    if (!v.regla) return null;
     return (
       <div style={{ ...caja, color: '#0F6E56' }}>
         ✓ {v.convertido ? `Convertido a ${v.normalizado}` : (v.regla?.nombre || 'Válido')}

@@ -17,7 +17,7 @@ function ResultadoPrueba({ v }) {
     <div style={{ fontSize: 12, padding: '8px 10px', borderRadius: 6, lineHeight: 1.45,
       background: ok ? 'var(--green-bg, rgba(63,185,80,.12))' : 'var(--red-bg)', color: ok ? 'var(--green)' : 'var(--red)' }}>
       {ok
-        ? <>✓ Válido{v.regla ? ` · ${v.regla.nombre}` : ''}{v.convertido ? ` · se guardaría como ${v.normalizado}` : v.normalizado ? ` · ${v.normalizado}` : ''}</>
+        ? <>{v.regla ? '✓ Válido' : 'Sin validación de formato (el modelo no tiene reglas vinculadas o no se eligió modelo)'}{v.regla ? ` · ${v.regla.nombre}` : ''}{v.convertido ? ` · se guardaría como ${v.normalizado}` : v.normalizado ? ` · ${v.normalizado}` : ''}</>
         : <>✕ {v.error}</>}
     </div>
   );
@@ -44,7 +44,9 @@ function ElegirModelos({ productos, valor, onChange }) {
           </label>
         ))}
       </div>
-      <span style={{ fontSize: 11, color: 'var(--txt-3)' }}>Sin modelos elegidos = regla general (vale para cualquier ONU que no tenga reglas propias).</span>
+      {valor.length === 0
+        ? <span style={{ fontSize: 11, color: 'var(--red)' }}>Esta regla no tiene modelos vinculados: no se aplica a ninguna ONU.</span>
+        : <span style={{ fontSize: 11, color: 'var(--txt-3)' }}>La regla solo se aplica a los modelos elegidos. Los modelos sin reglas no se validan.</span>}
     </div>
   );
 }
@@ -125,7 +127,7 @@ function ModalRegla({ open, onClose, regla, reglas, productos }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <Input value={prueba} onChange={e => setPrueba(e.target.value)} placeholder="Escribe un código" />
             <Select value={productoPrueba} onChange={e => setProductoPrueba(e.target.value)}>
-              <option value="">Cualquier modelo</option>
+              <option value="">Sin modelo (no se valida)</option>
               {productos.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
             </Select>
           </div>
@@ -165,7 +167,7 @@ function PorRevisar() {
         {' '}<b>Editar código</b> en Inventario del panel de gestión (o entra por "Ver historial").
       </div>
       {data.onus.length === 0
-        ? <Empty title="Todo en orden" subtitle="Todos los códigos cumplen alguna regla activa" />
+        ? <Empty title="Todo en orden" subtitle="Todas las ONUs con reglas vinculadas las cumplen" />
         : (
           <Card style={{ padding: 0, overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -263,11 +265,12 @@ export default function ReglasCodigoOnuPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginBottom: 8 }}>
               <Input value={codigo} onChange={e => setCodigo(e.target.value)} placeholder="Escribe o pega un código" />
               <Select value={productoId} onChange={e => setProductoId(e.target.value)}>
-                <option value="">Cualquier modelo</option>
+                <option value="">Sin modelo (no se valida)</option>
                 {productos.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
               </Select>
             </div>
             <ResultadoPrueba v={resultado} />
+            <div style={{ fontSize: 11, color: 'var(--txt-3)', marginTop: 6 }}>Elige un modelo: una regla solo aplica a los modelos vinculados. Sin modelo vinculado no se valida el formato, solo se normaliza.</div>
           </Card>
 
           {reglasQ.isLoading ? <div style={{ padding: 30, textAlign: 'center' }}><Spinner /></div>
@@ -281,7 +284,7 @@ export default function ReglasCodigoOnuPage() {
                         <div style={{ fontWeight: 700, fontSize: 14 }}>{r.nombre} {!r.activo && <span style={{ fontSize: 11, color: 'var(--txt-3)' }}>(inactiva)</span>}</div>
                         <div style={{ fontSize: 12, color: 'var(--txt-2)', marginTop: 2 }}>{formatoRegla(r)} · Ej.: <span style={{ fontFamily: 'var(--font-mono)' }}>{r.ejemplo}</span>{r.convertirHex16 ? ' · convierte 16 hex' : ''}</div>
                         <div style={{ fontSize: 12, color: 'var(--txt-3)', marginTop: 4 }}>
-                          {r.productoIds.length ? `Modelos: ${r.productoIds.map(nombreProducto).join(', ')}` : 'Regla general (sin modelos vinculados)'}
+                          {r.productoIds.length ? `Modelos: ${r.productoIds.map(nombreProducto).join(', ')}` : <span style={{ color: 'var(--red)' }}>Esta regla no tiene modelos vinculados: no se aplica a ninguna ONU</span>}
                           {' · '}{r.usoActual ?? 0} ONUs la cumplen
                         </div>
                       </div>

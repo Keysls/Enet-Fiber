@@ -77,14 +77,14 @@ function errorCodigo(res, v) {
 }
 
 // Deja registro para "Códigos por revisar". No espera ni rompe nada si falla.
-function anotarFueraDeFormato(req, { origen, entrada, guardado, validacion, ordenId = null }) {
+function anotarFueraDeFormato(req, { origen, entrada, guardado, validacion, ordenId = null, productoId = null }) {
   prisma.logActividad.create({
     data: {
       usuarioId: req.usuario?.id || null,
       accion: 'CODIGO_ONU_FUERA_FORMATO',
       tabla: origen,
       registroId: ordenId ? String(ordenId) : null,
-      detalles: { origen, entrada: String(entrada ?? ''), guardado, motivo: validacion?.error || null, sugerencia: validacion?.sugerencia || null, ordenId },
+      detalles: { origen, entrada: String(entrada ?? ''), guardado, motivo: validacion?.error || null, sugerencia: validacion?.sugerencia || null, ordenId, productoId: productoId ? Number(productoId) : null },
       ip: req.ip,
     },
   }).catch(() => {});
