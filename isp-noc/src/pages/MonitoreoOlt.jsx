@@ -2,15 +2,16 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Router, RefreshCw, Activity, Unplug, Search, ChevronDown, ChevronRight, ArrowUp, ArrowDown, History, Zap, Siren, Printer, TrendingDown, X, LineChart, ListTree, MoreHorizontal, ChevronsDownUp, ChevronsUpDown, Check } from 'lucide-react';
+import { Router, RefreshCw, Activity, Unplug, Search, ChevronDown, ChevronRight, ArrowUp, ArrowDown, History, Zap, Siren, Printer, TrendingDown, X, LineChart, ListTree, MoreHorizontal, ChevronsDownUp, ChevronsUpDown, Check, Pencil, RefreshCcw } from 'lucide-react';
 import { oltApi, monitoreoApi } from '../services/api';
+import { useAuthStore } from '../store/auth.store';
 import HistorialOnu from '../components/monitoreo/HistorialOnu';
 import GraficosOlt from '../components/monitoreo/GraficosOlt';
 import CaidasOlt, { FILTRO_CAIDAS_INICIAL } from '../components/monitoreo/CaidasOlt';
 import ExportarOnus, { imprimirLista, descargarArchivo } from '../components/monitoreo/ExportarOnus';
 import { haceCuanto, duracion, TIPOS_ALERTA } from '../utils/monitoreo';
 import { colorRx, pasaFiltro, FILTROS, etiquetaFiltro, peoresRx, esCaida } from '../utils/potenciaOnu';
-import { Card, Btn, Select, Spinner, Empty, Modal } from '../components/ui';
+import { Card, Btn, Select, Spinner, Empty, Modal, Input } from '../components/ui';
 
 // working = verde · sincronizando = azul · LOS y offline = rojo · DyingGasp = desconectado · otros = gris
 const GRUPOS = {
@@ -107,6 +108,56 @@ const textoDesde = (o) => {
 
 // Permite abrir el historial de una ONU desde la tabla compartida
 const HistorialCtx = createContext(null);
+// Permite cambiar el nombre de una ONU en la OLT (null si el rol no puede)
+const RenombrarCtx = createContext(null);
+
+// Misma regla que el servidor: solo letras, números, _ . - ; espacios → _ ; máx. 32
+const sanearNombre = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 32);
+
+function ModalRenombrar({ oltId, onu, onCerrar }) {
+  const qc = useQueryClient();
+  const [texto, setTexto] = useState(onu.nombre || '');
+  const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const final = sanearNombre(texto);
+  const guardar = async () => {
+    if (!final) { setError('Escribe un nombre (letras, números, guion, guion bajo o punto)'); return; }
+    setGuardando(true); setError('');
+    try {
+      const [, slot, puerto] = onu.puertoId.split('/');
+      await monitoreoApi.renombrarOnu(oltId, slot, puerto, onu.onuId, final);
+      toast.success(`Nombre cambiado en la OLT: ${final}`);
+      qc.invalidateQueries({ queryKey: ['snmp-arbol', oltId] });
+      qc.invalidateQueries({ queryKey: ['snmp-puerto', oltId] });
+      onCerrar();
+    } catch (e) {
+      setError(e.response?.data?.error || 'No se pudo cambiar el nombre en la OLT');
+      setGuardando(false);
+    }
+  };
+  return (
+    <Modal open onClose={guardando ? () => {} : onCerrar} title="Cambiar nombre de la ONU" width={440}>
+      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ fontSize: 12, color: 'var(--txt-3)', fontFamily: 'var(--font-mono)' }}>
+          {onu.puertoId}:{onu.onuId}{onu.serie ? ` · ${onu.serie}` : ''}
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--txt-2)' }}>Nombre actual: <b style={{ color: 'var(--txt)' }}>{onu.nombre || 'Sin nombre'}</b></div>
+        <Input label="Nombre nuevo" value={texto} maxLength={60} autoFocus disabled={guardando}
+          onChange={e => { setTexto(e.target.value); setError(''); }}
+          onKeyDown={e => { if (e.key === 'Enter' && !guardando) guardar(); }}
+          helper={final && final !== texto ? `Se guardará como: ${final}` : 'Sin espacios ni tildes; máx. 32 caracteres'} />
+        <div style={{ fontSize: 12, color: 'var(--yellow)', background: 'var(--yellow-bg)', borderRadius: 6, padding: '8px 10px' }}>
+          Esto cambia el nombre en la OLT (por SSH).
+        </div>
+        {error && <div role="alert" style={{ fontSize: 12, color: 'var(--red)', background: 'var(--red-bg)', borderRadius: 6, padding: '8px 10px' }}>{error}</div>}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <Btn variant="ghost" size="sm" onClick={onCerrar} disabled={guardando}>Cancelar</Btn>
+          <Btn size="sm" onClick={guardar} loading={guardando} disabled={!final}>Guardar</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 const ORD_ONU = {
   id:     { val: (o) => o.onuId },
@@ -119,6 +170,7 @@ const ORD_ONU = {
 
 function TablaOnus({ onus, mostrarPuerto, onElegir, filaSel }) {
   const abrirHistorial = useContext(HistorialCtx);
+  const renombrar = useContext(RenombrarCtx);
   const [orden, setOrden] = useState(null); // { k, dir }
   const th = { textAlign: 'left', padding: '8px 10px', fontSize: 10, color: 'var(--txt-3)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', position: 'sticky', top: 0, zIndex: 1, background: 'var(--bg-2)' };
   const td = { padding: '8px 10px', fontSize: 12, borderBottom: '1px solid var(--border)', verticalAlign: 'top' };
@@ -142,6 +194,12 @@ function TablaOnus({ onus, mostrarPuerto, onElegir, filaSel }) {
         {label}{orden?.k === k && (orden.dir === 'asc' ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
       </span>
     </th>
+  );
+  const lapiz = (o) => renombrar && (
+    <button title="Cambiar nombre en la OLT" aria-label="Cambiar nombre en la OLT" onClick={(e) => { e.stopPropagation(); renombrar(o); }}
+      style={{ marginLeft: 6, verticalAlign: 'middle', display: 'inline-flex', alignItems: 'center', padding: 3, borderRadius: 4, cursor: 'pointer', border: '1px solid var(--border-2)', background: 'transparent', color: 'var(--txt-3)' }}>
+      <Pencil size={11} />
+    </button>
   );
   return (
     <div style={{ overflow: 'auto', maxHeight: '60vh' }}>
@@ -168,15 +226,15 @@ function TablaOnus({ onus, mostrarPuerto, onElegir, filaSel }) {
               <td style={td}>
                 {o.nombre ? (
                   <>
-                    <div style={{ color: 'var(--txt)', fontWeight: 600 }}>{o.nombre}</div>
+                    <div style={{ color: 'var(--txt)', fontWeight: 600 }}>{o.nombre}{lapiz(o)}</div>
                     {o.cliente?.contrato && <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>{o.cliente.contrato}</div>}
                   </>
                 ) : o.cliente ? (
                   <>
-                    <div style={{ color: 'var(--txt)', fontWeight: 600 }}>{o.cliente.abonado}</div>
+                    <div style={{ color: 'var(--txt)', fontWeight: 600 }}>{o.cliente.abonado}{lapiz(o)}</div>
                     {o.cliente.contrato && <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>{o.cliente.contrato}</div>}
                   </>
-                ) : <span style={{ color: 'var(--txt-3)' }}>Sin nombre</span>}
+                ) : <><span style={{ color: 'var(--txt-3)' }}>Sin nombre</span>{lapiz(o)}</>}
               </td>
               <td style={{ ...td, fontFamily: 'var(--font-mono)' }}>{o.serie || '—'}</td>
               <td style={td}><EstadoChip estado={o.estado} /></td>
@@ -436,6 +494,9 @@ export default function MonitoreoOlt() {
   const [quierePot, setQuierePot] = useState(false);
   const puertoInicial = useRef(params.get('puerto') || null); // ?puerto=1/3/12 desde una alerta
   const [onuHistorial, setOnuHistorial] = useState(null);
+  const [onuRenombrar, setOnuRenombrar] = useState(null);
+  const rolUsuario = useAuthStore(s => s.usuario?.rol);
+  const puedeEditar = rolUsuario === 'SUPERADMIN' || rolUsuario === 'OPERADOR_NOC';
   const [menuMas, setMenuMas] = useState(false);
   const [verAlertas, setVerAlertas] = useState(false);
   const menuRef = useRef(null);
@@ -533,6 +594,22 @@ export default function MonitoreoOlt() {
       if (st === 429 || cod === 'demasiado_pronto') toast.error('Se leyó hace muy poco. Espera un momento antes de volver a leer esta OLT.');
       else if (st === 504 || cod === 'sin_respuesta') toast.error('La OLT no respondió a la lectura. Revisa que esté encendida y alcanzable.');
       else toast.error(e.response?.data?.error || 'No se pudo leer la OLT');
+    },
+  });
+
+  const sincronizar = useMutation({
+    mutationFn: () => monitoreoApi.sincronizar(oltId).then(r => r.data),
+    onSuccess: (r) => {
+      toast.success(`Sincronizado: ${r.nuevas} nuevas, ${r.actualizadas} actualizadas, ${r.eliminadas} eliminadas`);
+      if (!r.completa) toast(r.aviso || 'La lectura quedó incompleta: no se eliminó ninguna ONU', { icon: '⚠️', duration: 8000 });
+      qc.invalidateQueries({ queryKey: ['snmp-arbol', oltId] });
+      qc.invalidateQueries({ queryKey: ['snmp-puerto', oltId] });
+      qc.invalidateQueries({ queryKey: ['monitoreo-estado-actual'] });
+    },
+    onError: (e) => {
+      const st = e.response?.status;
+      if (st === 429) toast.error(e.response?.data?.error || 'Se sincronizó hace poco. Espera un momento.');
+      else toast.error(e.response?.data?.error || 'No se pudo sincronizar la OLT');
     },
   });
 
@@ -672,6 +749,7 @@ export default function MonitoreoOlt() {
 
   return (
     <HistorialCtx.Provider value={oltId ? setOnuHistorial : null}>
+    <RenombrarCtx.Provider value={oltId && puedeEditar ? setOnuRenombrar : null}>
     <div style={{ padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <style>{ESTILOS}</style>
       <Card style={{ padding: '10px 14px' }}>
@@ -699,6 +777,11 @@ export default function MonitoreoOlt() {
             <Btn size="sm" icon={<RefreshCw size={13} />} onClick={actualizar} disabled={!oltId}
               loading={soloPuerto ? leyendoPuerto : (isFetching || !!arbol?.actualizando)} style={{ padding: '6px 12px' }}
               title={soloPuerto ? `Actualizar solo el puerto ${abierto.puerto}` : 'Actualizar toda la OLT'}>{soloPuerto ? `Actualizar ${abierto.puerto}` : 'Actualizar'}</Btn>
+            {puedeEditar && (
+              <Btn size="sm" variant="ghost" icon={<RefreshCcw size={13} />} onClick={() => sincronizar.mutate()} disabled={!oltId || sincronizar.isPending}
+                loading={sincronizar.isPending} style={{ padding: '6px 12px' }}
+                title="Lee toda la OLT y agrega, actualiza o quita ONUs en el panel">Sincronizar</Btn>
+            )}
             <div ref={menuRef} style={{ position: 'relative' }}>
               <Btn variant="ghost" size="sm" icon={<MoreHorizontal size={14} />} onClick={() => setMenuMas(v => !v)} style={{ padding: '6px 10px' }}>Más</Btn>
               {menuMas && (
@@ -870,6 +953,7 @@ export default function MonitoreoOlt() {
           <ArrowUp size={18} />
         </button>
       )}
+      {onuRenombrar && <ModalRenombrar oltId={oltId} onu={onuRenombrar} onCerrar={() => setOnuRenombrar(null)} />}
       {onuHistorial && <HistorialOnu oltId={oltId} onu={onuHistorial} onCerrar={() => setOnuHistorial(null)} />}
       {arbol && verExportar && (
         <ExportarOnus open onClose={() => setVerExportar(false)} arbol={arbol} sede={sedeNombre} onus={todasOnus} slots={slots}
@@ -877,6 +961,7 @@ export default function MonitoreoOlt() {
       )}
       {arbol && verPeores && <ModalPeores open onClose={() => setVerPeores(false)} onus={todasOnus} arbol={arbol} sede={sedeNombre} pendientes={pendientes} />}
     </div>
+    </RenombrarCtx.Provider>
     </HistorialCtx.Provider>
   );
 }

@@ -6,6 +6,7 @@ const onuCtrl      = require('../../controllers/onu.controller');
 const fabricantes  = require('../../controllers/olt/fabricantes.controller');
 const snmpCtrl     = require('../../controllers/olt/snmp.controller');
 const monCtrl      = require('../../controllers/olt/monitoreo.controller');
+const gestionCtrl  = require('../../controllers/olt/onu-gestion.controller');
 const { authMiddleware, requireRol } = require('../../middleware/auth.middleware');
 
 router.use(authMiddleware);
@@ -48,6 +49,10 @@ router.get('/:id/monitoreo/estado-actual',       rolesMon, monCtrl.estadoActual)
 router.get('/:id/monitoreo/caidas',              rolesMon, monCtrl.caidas);
 router.get('/:id/monitoreo/graficos',             rolesMon, monCtrl.graficos);
 router.post('/:id/monitoreo/leer-ahora',          rolesNoc, monCtrl.leerAhora);
+
+// Panel Monitoreo OLT: cambiar nombre de una ONU (SSH, mismos roles que autorizar) y sincronizar (mismos roles que "Leer ahora")
+router.put('/:id/onus/:slot/:puerto/:onuId/nombre', rolesNoc, gestionCtrl.renombrarOnu);
+router.post('/:id/sincronizar',                   rolesNoc, gestionCtrl.sincronizar);
 
 // ── CRUD OLTs ─────────────────────────────────────────────────
 router.get('/',             requireRol('SUPERADMIN', 'ADMIN'), ctrl.listar);

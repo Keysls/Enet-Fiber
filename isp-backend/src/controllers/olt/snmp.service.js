@@ -597,7 +597,17 @@ const detalleOnu = async (olt, slot, puerto, onuId, opts) => {
   return { olt: arbol.olt, leidoEn: arbol.leidoEn, puerto: pt.puerto, puertoNombre: pt.nombre, puertoEstado: pt.estado, onu };
 };
 
+// Tras renombrar una ONU en la OLT (SSH): el panel ve el nombre nuevo sin esperar otra lectura. Solo toca memoria.
+const renombrarEnCache = (olt, slot, puerto, onuId, nombre) => {
+  const pt = buscarPuerto(cache.get(K(olt))?.datos.slots || [], Number(slot), Number(puerto));
+  const puertoCache = cachePuertos.get(`${K(olt)}|${Number(slot)}/${Number(puerto)}`)?.puerto;
+  for (const p of [pt, puertoCache]) {
+    const onu = p?.onus.find(o => o.onuId === Number(onuId));
+    if (onu) onu.nombre = nombre;
+  }
+};
+
 module.exports = {
-  crearSesion, probar, leerArbol, arbolRapido, leerPuerto, pedirPotencias, leerEstados, detalleOnu,
+  renombrarEnCache, crearSesion, probar, leerArbol, arbolRapido, leerPuerto, pedirPotencias, leerEstados, detalleOnu,
   armarArbol, armarArbolBase, armarPuerto, fusionarPuerto, aMapa, clientesPorSerie,
 };

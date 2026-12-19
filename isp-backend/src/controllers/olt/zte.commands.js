@@ -116,4 +116,30 @@ const parsearPuerto = (puertoCompleto) => {
   return { slot: partes[1], pon: partes[2] };
 };
 
-module.exports = { buildComandosAutorizacion, parsearPuerto, esC600Plus };
+// ─────────────────────────────────────────────────────────────
+// Renombrar una ONU ya registrada (solo `name`, nada más)
+// C300/C320: gpon-onu_1/slot/pon:id · C600+: gpon_onu-1/slot/pon:id
+// Al final ejecuta `write` para que el nombre quede guardado aunque la OLT se reinicie.
+// ─────────────────────────────────────────────────────────────
+const NOMBRE_ONU_MAX = 32;
+
+// Deja solo [A-Za-z0-9_.-]: quita tildes, espacios → _, descarta el resto, máx. 32. '' si no queda nada.
+const sanearNombreOnu = (texto) =>
+  String(texto == null ? '' : texto)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/[^A-Za-z0-9_.-]/g, '')
+    .slice(0, NOMBRE_ONU_MAX);
+
+const buildComandosRenombrar = ({ slot, pon, onuId, nombre, modeloOlt = 'C300' }) => {
+  const enteros = [slot, pon, onuId].map((n) => Number(n));
+  if (enteros.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) throw new Error('Slot, puerto o ID de ONU inválido');
+  const limpio = sanearNombreOnu(nombre);
+  if (!limpio) throw new Error('Nombre vacío');
+  const [s, p, id] = enteros;
+  const onuPort = esC600Plus(modeloOlt) ? `gpon_onu-1/${s}/${p}:${id}` : `gpon-onu_1/${s}/${p}:${id}`;
+  return ['configure terminal', `interface ${onuPort}`, `name ${limpio}`, 'exit', 'exit', 'write'];
+};
+
+module.exports = { buildComandosAutorizacion, parsearPuerto, esC600Plus, sanearNombreOnu, buildComandosRenombrar, NOMBRE_ONU_MAX };

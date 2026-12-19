@@ -179,6 +179,8 @@ export const monitoreoApi = {
   caidas:        (oltId, params) => api.get(`/olt/${oltId}/monitoreo/caidas`, { params }),
   graficos:      (oltId, params) => api.get(`/olt/${oltId}/monitoreo/graficos`, { params }),
   leerAhora:     (oltId)    => api.post(`/olt/${oltId}/monitoreo/leer-ahora`, null, { timeout: 90000 }),
+  renombrarOnu:  (oltId, slot, puerto, onuId, nombre) => api.put(`/olt/${oltId}/onus/${slot}/${puerto}/${onuId}/nombre`, { nombre }, { timeout: 90000 }),
+  sincronizar:   (oltId)    => api.post(`/olt/${oltId}/sincronizar`, null, { timeout: 200000 }),
 };
 
 export const equiposCabeceraApi = {
