@@ -6,6 +6,7 @@ const { TIPOS_NOC_TECNICO } = require('../utils/tipoOrden');
 const { sedesQueAtiende } = require('../utils/sedeApoyo');
 const { conCandado, candadoConexion } = require('../utils/siscadreLock');
 const { leerConfig: leerConfigAuto } = require('../jobs/siscadreAuto');
+const { elegirNServicio } = require('../utils/nServicioSiscadre');
 
 
 // Mismos tipos que ordenes.controller.js — que el NOC completa manualmente sin técnico
@@ -257,6 +258,14 @@ const probarConexion = async (req, res, next) => {
   }
 };
 
+// Un choque de número que no se pudo resolver: cuenta como ERROR (no como "existe"),
+// queda en detalles para el panel y en el log del servidor.
+function registrarChoque(resultado, conexion, codigo, motivo) {
+  resultado.errores++;
+  resultado.detalles.push({ codigo, estado: 'error', motivo });
+  console.warn(`[siscadre] (${conexion.tipoServicio}) ${codigo} NO importada: ${motivo}`);
+}
+
 // ── Sincronizar órdenes desde Siscadre ───────────────────────
 // ── Ejecutar el sync de UNA conexión específica ───────────────
 async function sincronizarConexion(conexion, sedeId) {
@@ -289,9 +298,6 @@ async function sincronizarConexion(conexion, sedeId) {
       i++;
       const codigoCompleto = String(row['NÚMERO DE ORDEN']);
       console.log(`[siscadre] (${conexion.tipoServicio}) fila ${i}/${rows.length}: ${codigoCompleto} — inicio`);
-      // nServicio = últimos 4 dígitos, igual que el histórico del Excel
-      const nServicio = codigoCompleto.slice(-4);
-
       const servicio  = row['SERVICIO'];
       const tipoOrden = detectarTipoOrden(servicio);
 
@@ -306,7 +312,7 @@ async function sincronizarConexion(conexion, sedeId) {
           continue;
         }
 
-      try {
+      {
         const existe = await prisma.ordenServicio.findFirst({
           where: { codigoSiscadre: codigoCompleto, sedeId },
           select: { id: true },
@@ -318,6 +324,23 @@ async function sincronizarConexion(conexion, sedeId) {
           console.log(`[siscadre] (${conexion.tipoServicio}) fila ${i}/${rows.length}: ${codigoCompleto} — ya existía`);
           continue;
         }
+
+        // nServicio: últimos 4 dígitos si están libres; si otra orden de la sede ya
+        // los usa (otra agencia, numeración que da la vuelta) se prueba con 5, 6… dígitos.
+        const eleccion = await elegirNServicio(prisma, codigoCompleto, sedeId, {
+          contrato: String(row['NÚMERO DE CONTRATO'] || '').trim(), tipoOrden,
+        });
+        if (eleccion.existe) {
+          resultado.existentes++;
+          resultado.detalles.push({ codigo: codigoCompleto, estado: 'existe' });
+          console.log(`[siscadre] (${conexion.tipoServicio}) fila ${i}/${rows.length}: ${codigoCompleto} — ya existía (por número)`);
+          continue;
+        }
+        if (eleccion.agotado) {
+          registrarChoque(resultado, conexion, codigoCompleto, 'no se encontró un número de orden libre');
+          continue;
+        }
+        let nServicio = eleccion.nServicio;
 
         const mensualidadStr = String(row['MENSUALIDAD'] || '0')
           .replace('S/ ', '')
@@ -386,9 +409,7 @@ async function sincronizarConexion(conexion, sedeId) {
           : tipoOrden.endsWith('_D') ? 'DUO'
           : null;
 
-        await prisma.ordenServicio.create({
-          data: {
-            nServicio,
+        const datosOrden = {
             codigoSiscadre: codigoCompleto,
             sedeId,
             estado: estadoFinal,
@@ -407,21 +428,44 @@ async function sincronizarConexion(conexion, sedeId) {
             ...(mbps   != null && { mbps }),
             ...(planId != null && { planId }),
             ...camposWanHeredada(wanHeredada),
-          },
-        });
+        };
 
-        resultado.nuevas++;
-        resultado.detalles.push({ codigo: codigoCompleto, estado: 'importada' });
-        console.log(`[siscadre] (${conexion.tipoServicio}) fila ${i}/${rows.length}: ${codigoCompleto} — importada`);
-
-      } catch (err) {
-        if (err.code === 'P2002') {
+        // P2002 = carrera con otro proceso (sync manual + automática, etc.): otro creó
+        // la misma orden o tomó ese número. Se revisa cuál de las dos y se reintenta una vez.
+        try {
+          await prisma.ordenServicio.create({ data: { ...datosOrden, nServicio } });
+        } catch (err) {
+          if (err.code !== 'P2002') throw err;
+          const yaEsta = await prisma.ordenServicio.findFirst({
+            where: { codigoSiscadre: codigoCompleto, sedeId }, select: { id: true },
+          });
+          if (yaEsta) {
             resultado.existentes++;
             resultado.detalles.push({ codigo: codigoCompleto, estado: 'existe' });
             console.log(`[siscadre] (${conexion.tipoServicio}) fila ${i}/${rows.length}: ${codigoCompleto} — existe (P2002)`);
-          } else {
-          throw err;
+            continue;
+          }
+          const otra = await elegirNServicio(prisma, codigoCompleto, sedeId, {
+            omitir: [nServicio], contrato: numeroContrato, tipoOrden,
+          });
+          if (!otra.nServicio) {
+            registrarChoque(resultado, conexion, codigoCompleto, `número ${nServicio} ocupado por otra orden`);
+            continue;
+          }
+          nServicio = otra.nServicio;
+          try {
+            await prisma.ordenServicio.create({ data: { ...datosOrden, nServicio } });
+          } catch (err2) {
+            if (err2.code !== 'P2002') throw err2;
+            registrarChoque(resultado, conexion, codigoCompleto, `número ${nServicio} ocupado por otra orden`);
+            continue;
+          }
         }
+
+        resultado.nuevas++;
+        resultado.detalles.push({ codigo: codigoCompleto, estado: 'importada', nServicio });
+        console.log(`[siscadre] (${conexion.tipoServicio}) fila ${i}/${rows.length}: ${codigoCompleto} — importada (N° ${nServicio})`);
+
       }
     }
 

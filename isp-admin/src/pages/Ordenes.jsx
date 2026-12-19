@@ -339,6 +339,13 @@ export default function OrdenesPage() {
       if (conexionesConError.length > 0) {
         conexionesConError.forEach(c => toast.error(`${variasSedes ? `${c.sedeNombre} · ` : ''}${c.tipoServicio}: ${c.errorConexion}`));
       }
+      // Órdenes que no se pudieron importar (p. ej. número de orden ocupado por otra)
+      porConexion.forEach(c => {
+        const fallidas = (c.detalles || []).filter(d => d.estado === 'error');
+        if (fallidas.length > 0) {
+          toast.error(`${variasSedes ? `${c.sedeNombre} · ` : ''}${c.tipoServicio}: ${fallidas.length} orden(es) NO importadas — ${fallidas.slice(0, 3).map(d => `${d.codigo} (${d.motivo})`).join('; ')}${fallidas.length > 3 ? '…' : ''}`, { duration: 10000 });
+        }
+      });
       if (nuevas > 0 || existentes > 0 || conexionesConError.length === 0) {
         // Con sede apoyada (ej. Naranjillo), detallar cuántas entraron de cada una
         const detalle = variasSedes
