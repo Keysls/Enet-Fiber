@@ -7,6 +7,7 @@ const svc     = require('./monitoreo.service');
 const L       = require('./monitoreo.logica');
 const C       = require('./monitoreo.caidas');
 const OC      = require('./olt.compartidas');
+const WA      = require('../../utils/whatsapp');
 const snmp    = require('./snmp.service');
 const { fechaDelPanel, inicioDiaPeru, finDiaPeru } = require('../../utils/fechaPeru');
 
@@ -64,6 +65,22 @@ const guardarConfig = async (req, res, next) => {
     if (!v.ok) return res.status(400).json({ error: v.error });
     res.json(await svc.guardarConfig(v.valor, req.usuario.email || req.usuario.id));
   } catch (err) { next(err); }
+};
+
+// ── WhatsApp (Evolution API, SUPERADMIN) ──────────────────────
+// GET /api/olt/monitoreo/whatsapp
+const whatsappEstado = (req, res) => res.json(WA.estado());
+// POST /api/olt/monitoreo/whatsapp/probar
+const whatsappProbar = async (req, res, next) => {
+  try {
+    if (!WA.configurado()) return res.status(400).json({ error: 'WhatsApp no está configurado en el servidor (EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_INSTANCIA, WHATSAPP_DESTINOS)' });
+    res.json({ resultados: await WA.enviarWhatsApp('Prueba de alertas Enet-Fiber ✅') });
+  } catch (err) { next(err); }
+};
+// GET /api/olt/monitoreo/whatsapp/grupos
+const whatsappGrupos = async (req, res, next) => {
+  try { res.json(await WA.listarGrupos()); }
+  catch (err) { if (err.status) return res.status(err.status).json({ error: err.message }); next(err); }
 };
 
 // ── Alertas ───────────────────────────────────────────────────
@@ -307,4 +324,4 @@ const leerAhora = async (req, res, next) => {
   }
 };
 
-module.exports = { obtenerConfig, guardarConfig, listarAlertas, resumenAlertas, marcarVista, resolverAlerta, eventos, historialOnu, estadoActual, caidas, graficos, leerAhora };
+module.exports = { obtenerConfig, guardarConfig, whatsappEstado, whatsappProbar, whatsappGrupos, listarAlertas, resumenAlertas, marcarVista, resolverAlerta, eventos, historialOnu, estadoActual, caidas, graficos, leerAhora };

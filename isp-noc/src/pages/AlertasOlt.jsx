@@ -15,6 +15,52 @@ const PAGE_SIZE = 20;
 const TIPO_SNMP = 'OLT_SIN_RESPUESTA';
 const TIPOS_EQUIPOS = Object.entries(TIPOS_ALERTA).filter(([k]) => k !== TIPO_SNMP);
 
+function SeccionWhatsApp({ open }) {
+  const [grupos, setGrupos] = useState(null);
+  const { data: est } = useQuery({ queryKey: ['monitoreo-whatsapp'], enabled: open, queryFn: () => monitoreoApi.whatsappEstado().then(r => r.data) });
+  const probar = useMutation({
+    mutationFn: () => monitoreoApi.whatsappProbar().then(r => r.data),
+    onSuccess: (d) => {
+      const bien = d.resultados.filter(x => x.ok).length;
+      const mal = d.resultados.filter(x => !x.ok);
+      if (!mal.length) toast.success(`Prueba enviada a ${bien} destino(s)`);
+      else toast.error(`${bien} enviados; fallaron: ${mal.map(x => `${x.destino} (${x.error})`).join(', ')}`);
+    },
+    onError: (e) => toast.error(e.response?.data?.error || 'No se pudo enviar la prueba'),
+  });
+  const ver = useMutation({
+    mutationFn: () => monitoreoApi.whatsappGrupos().then(r => r.data),
+    onSuccess: setGrupos,
+    onError: (e) => toast.error(e.response?.data?.error || 'No se pudieron cargar los grupos'),
+  });
+  const copiar = (id) => { navigator.clipboard?.writeText(id).then(() => toast.success('ID copiado')).catch(() => {}); };
+  return (
+    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>
+        Alertas por WhatsApp{' '}
+        <span style={{ fontSize: 11, fontWeight: 700, color: est?.configurado ? 'var(--green)' : 'var(--txt-3)' }}>
+          {est ? (est.configurado ? `· configurado (${est.destinos} destino${est.destinos === 1 ? '' : 's'})` : '· no configurado en el servidor') : ''}
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <Btn size="sm" variant="ghost" onClick={() => probar.mutate()} loading={probar.isPending} disabled={!est?.configurado}>Enviar prueba</Btn>
+        <Btn size="sm" variant="ghost" onClick={() => ver.mutate()} loading={ver.isPending} disabled={!est?.urlConfigurada || !est?.keyConfigurada || !est?.instanciaConfigurada}>Ver grupos</Btn>
+      </div>
+      {grupos && (
+        <div style={{ maxHeight: 180, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6 }}>
+          {!grupos.length && <div style={{ padding: 8, fontSize: 12, color: 'var(--txt-3)' }}>La instancia no tiene grupos.</div>}
+          {grupos.map(g => (
+            <div key={g.id} onClick={() => copiar(g.id)} title="Clic para copiar el ID" style={{ padding: '5px 10px', fontSize: 12, borderBottom: '1px solid var(--border)', cursor: 'pointer' }}>
+              <div style={{ fontWeight: 600, color: 'var(--txt)' }}>{g.subject || 'Sin nombre'}</div>
+              <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--txt-3)', userSelect: 'all' }}>{g.id}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ModalConfig({ open, onClose }) {
   const qc = useQueryClient();
   const [f, setF] = useState(null);
@@ -47,6 +93,7 @@ function ModalConfig({ open, onClose }) {
           {num('umbralLuz', 'Umbral de corte de luz (clientes)', 'Clientes en Dying gasp para alertar corte de luz')}
           {num('retencionEventosDias', 'Retención de eventos (días)')}
           {num('retencionResumenDias', 'Retención de resúmenes (días)')}
+          <SeccionWhatsApp open={open} />
           {error && <div style={{ fontSize: 12, color: 'var(--red)', background: 'var(--red-bg)', padding: '8px 12px', borderRadius: 6 }}>{error}</div>}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <Btn variant="ghost" onClick={onClose}>Cancelar</Btn>

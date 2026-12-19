@@ -222,6 +222,10 @@ const evaluarFalloOlt = ({ fallosConsecutivos, abierta }) =>
 const TIPOS_SOLO_CONEXION = ['OLT_SIN_RESPUESTA'];
 const generaNotificacion = (tipo) => !TIPOS_SOLO_CONEXION.includes(tipo);
 
+// WhatsApp: solo caídas de puerto, varios clientes de golpe en un puerto (caja / corte de luz) y tarjeta completa.
+const TIPOS_WHATSAPP = ['PUERTO', 'CAJA', 'CORTE_LUZ', 'TARJETA'];
+const vaPorWhatsApp = (tipo) => TIPOS_WHATSAPP.includes(tipo);
+
 // ── Línea de tiempo ───────────────────────────────────────────
 // eventos: ascendentes por fecha [{estadoAnterior, estadoNuevo, ocurridoEn}]. Devuelve [{desde, hasta, estado}]
 // dentro de [desde, hasta]. actual: { estado, desde } (estado vigente desde cuándo).
@@ -252,5 +256,5 @@ const contarCaidas = (eventos) => eventos.filter(e => e.estadoAnterior === WORKI
 module.exports = {
   WORKING, VENTANA_MIN, FRACCION_RESOLVER, FALLOS_PARA_ALERTA, CONFIG_PREDETERMINADA,
   normalizarConfig, validarConfig, claveOnu, compararEstados, resumenPorPuerto, detectarAlertas,
-  evaluarFalloOlt, armarSegmentos, contarCaidas, TIPOS_SOLO_CONEXION, generaNotificacion,
+  evaluarFalloOlt, armarSegmentos, contarCaidas, TIPOS_SOLO_CONEXION, generaNotificacion, TIPOS_WHATSAPP, vaPorWhatsApp,
 };

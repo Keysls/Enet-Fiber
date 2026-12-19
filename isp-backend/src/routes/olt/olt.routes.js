@@ -35,6 +35,9 @@ const rolesMon  = requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'); // ADMIN so
 const rolesNoc  = requireRol('SUPERADMIN', 'OPERADOR_NOC');
 router.get('/monitoreo/config',                   rolesNoc, monCtrl.obtenerConfig);
 router.put('/monitoreo/config',                   requireRol('SUPERADMIN'), monCtrl.guardarConfig);
+router.get('/monitoreo/whatsapp',                 requireRol('SUPERADMIN'), monCtrl.whatsappEstado);
+router.post('/monitoreo/whatsapp/probar',         requireRol('SUPERADMIN'), monCtrl.whatsappProbar);
+router.get('/monitoreo/whatsapp/grupos',          requireRol('SUPERADMIN'), monCtrl.whatsappGrupos);
 router.get('/monitoreo/alertas/resumen',          rolesMon, monCtrl.resumenAlertas);
 router.get('/monitoreo/alertas',                  rolesMon, monCtrl.listarAlertas);
 router.patch('/monitoreo/alertas/:id/vista',      rolesNoc, monCtrl.marcarVista);

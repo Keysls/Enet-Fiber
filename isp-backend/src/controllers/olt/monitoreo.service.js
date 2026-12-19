@@ -6,12 +6,15 @@ const prisma  = require('../../utils/prisma');
 const snmp    = require('./snmp.service');
 const L       = require('./monitoreo.logica');
 const OC      = require('./olt.compartidas');
+const WA      = require('../../utils/whatsapp');
 
 const MIN_ENTRE_LECTURAS_MS = 60 * 1000;
 const TIPOS_TEXTO = {
   CAJA: 'Caja/splitter caído', PUERTO: 'Puerto caído', TARJETA: 'Tarjeta caída',
   CORTE_LUZ: 'Corte de luz', OLT_SIN_RESPUESTA: 'OLT sin respuesta',
 };
+// Texto para WhatsApp (la alerta CAJA cuenta clientes de un mismo puerto, no la CTO)
+const TEXTO_WA = { ...TIPOS_TEXTO, CAJA: 'Varios clientes caídos de golpe en un puerto' };
 
 // ── Configuración (config_sistema, clave 'monitoreo_olt') ─────
 let cacheCfg = { valor: null, hasta: 0 };
@@ -97,7 +100,14 @@ const notificarAlerta = async (alerta, olt) => {
         sedeId:  null,
       },
     });
-    await enviarTelegram(textoTelegram(alerta, olt, sedeNombre));
+    await Promise.all([
+      enviarTelegram(textoTelegram(alerta, olt, sedeNombre)),
+      L.vaPorWhatsApp(alerta.tipo) && WA.enviarWhatsApp(WA.textoAlerta({
+        tipoTexto: TEXTO_WA[alerta.tipo] || alerta.tipo, olt: olt.nombre, sede: sedeNombre,
+        puerto: alerta.puerto, slot: alerta.slot, cantidad: alerta.cantidad, mensaje: alerta.mensaje,
+        onus: alerta.detalle?.onus || [], hora: horaPeru(),
+      })),
+    ]);
   } catch (e) {
     console.error('[monitoreo-olt] Error notificando alerta:', e.message);
   }
@@ -117,7 +127,10 @@ const notificarResuelta = async (alerta, olt, motivo) => {
     await prisma.notificacion.create({
       data: { tipo: 'OLT_ALERTA', titulo: `Resuelta - ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`, detalle: texto, link: '/monitoreo-olt', sedeId: null },
     });
-    await enviarTelegram(`${texto}\nHora: ${horaPeru()} (Perú)`);
+    await Promise.all([
+      enviarTelegram(`${texto}\nHora: ${horaPeru()} (Perú)`),
+      L.vaPorWhatsApp(alerta.tipo) && WA.enviarWhatsApp(WA.textoResuelta({ tipoTexto: TEXTO_WA[alerta.tipo] || alerta.tipo, olt: nombre, puerto: alerta.puerto, motivo, hora: horaPeru() })),
+    ]);
   } catch (e) {
     console.error('[monitoreo-olt] Error notificando resolución:', e.message);
   }
@@ -300,5 +313,5 @@ const limpiarRetencion = async () => {
 
 module.exports = {
   leerConfig, guardarConfig, procesarLectura, registrarFallo, leerYProcesar, oltsMonitoreables, limpiarRetencion,
-  enviarTelegram, textoTelegram, notificarAlerta, notificarResuelta, MIN_ENTRE_LECTURAS_MS,
+  horaPeru, enviarTelegram, textoTelegram, notificarAlerta, notificarResuelta, MIN_ENTRE_LECTURAS_MS,
 };

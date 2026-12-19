@@ -236,3 +236,9 @@ test('el resumen excluye OLT_SIN_RESPUESTA de activas/sinVer y el listado la ocu
     assert.strictEqual(whereLista.tipo, 'OLT_SIN_RESPUESTA');
   } finally { prisma.oltAlerta.groupBy = origG; prisma.oltAlerta.count = origC; prisma.oltAlerta.findMany = origF; prisma.olt.findMany = origO; }
 });
+
+test('vaPorWhatsApp: solo puerto, caja, corte de luz y tarjeta', () => {
+  const L2 = require('../src/controllers/olt/monitoreo.logica');
+  for (const t of ['PUERTO', 'CAJA', 'CORTE_LUZ', 'TARJETA']) assert.strictEqual(L2.vaPorWhatsApp(t), true);
+  assert.strictEqual(L2.vaPorWhatsApp('OLT_SIN_RESPUESTA'), false);
+});
