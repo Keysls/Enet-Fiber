@@ -121,16 +121,19 @@ const parsearPuerto = (puertoCompleto) => {
 // C300/C320: gpon-onu_1/slot/pon:id · C600+: gpon_onu-1/slot/pon:id
 // Al final ejecuta `write` para que el nombre quede guardado aunque la OLT se reinicie.
 // ─────────────────────────────────────────────────────────────
-const NOMBRE_ONU_MAX = 32;
+const NOMBRE_ONU_MAX = 64;
 
-// Deja solo [A-Za-z0-9_.-]: quita tildes, espacios → _, descarta el resto, máx. 32. '' si no queda nada.
+// Respeta espacios y los símbolos que ya usan los nombres en la OLT ( . , - / ( ) & ).
+// Quita tildes (Ñ → N), saltos de línea y caracteres que la CLI interpreta (? # > ; etc.). Máx. 64. '' si no queda nada.
 const sanearNombreOnu = (texto) =>
   String(texto == null ? '' : texto)
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/[^A-Za-z0-9 .,\/()&-]/g, '')
+    .replace(/ {2,}/g, ' ')
     .trim()
-    .replace(/\s+/g, '_')
-    .replace(/[^A-Za-z0-9_.-]/g, '')
-    .slice(0, NOMBRE_ONU_MAX);
+    .slice(0, NOMBRE_ONU_MAX)
+    .trim();
 
 const buildComandosRenombrar = ({ slot, pon, onuId, nombre, modeloOlt = 'C300' }) => {
   const enteros = [slot, pon, onuId].map((n) => Number(n));

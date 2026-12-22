@@ -111,8 +111,8 @@ const HistorialCtx = createContext(null);
 // Permite cambiar el nombre de una ONU en la OLT (null si el rol no puede)
 const RenombrarCtx = createContext(null);
 
-// Misma regla que el servidor: solo letras, números, _ . - ; espacios → _ ; máx. 32
-const sanearNombre = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 32);
+// Misma regla que el servidor: letras, números, espacios y . , - / ( ) & ; sin tildes; máx. 64
+const sanearNombre = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').replace(/[^A-Za-z0-9 .,\/()&-]/g, '').replace(/ {2,}/g, ' ').trim().slice(0, 64).trim();
 
 function ModalRenombrar({ oltId, onu, onCerrar }) {
   const qc = useQueryClient();
@@ -142,10 +142,10 @@ function ModalRenombrar({ oltId, onu, onCerrar }) {
           {onu.puertoId}:{onu.onuId}{onu.serie ? ` · ${onu.serie}` : ''}
         </div>
         <div style={{ fontSize: 12, color: 'var(--txt-2)' }}>Nombre actual: <b style={{ color: 'var(--txt)' }}>{onu.nombre || 'Sin nombre'}</b></div>
-        <Input label="Nombre nuevo" value={texto} maxLength={60} autoFocus disabled={guardando}
+        <Input label="Nombre nuevo" value={texto} maxLength={80} autoFocus disabled={guardando}
           onChange={e => { setTexto(e.target.value); setError(''); }}
           onKeyDown={e => { if (e.key === 'Enter' && !guardando) guardar(); }}
-          helper={final && final !== texto ? `Se guardará como: ${final}` : 'Sin espacios ni tildes; máx. 32 caracteres'} />
+          helper={final && final !== texto ? `Se guardará como: ${final}` : 'Sin tildes; máx. 64 caracteres'} />
         <div style={{ fontSize: 12, color: 'var(--yellow)', background: 'var(--yellow-bg)', borderRadius: 6, padding: '8px 10px' }}>
           Esto cambia el nombre en la OLT (por SSH).
         </div>

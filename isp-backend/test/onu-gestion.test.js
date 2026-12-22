@@ -5,20 +5,22 @@ const { sanearNombreOnu, buildComandosRenombrar } = require('../src/controllers/
 const G = require('../src/controllers/olt/onu-gestion.logica');
 
 test('sanearNombreOnu: espacios, tildes, caracteres raros y largo', () => {
-  assert.strictEqual(sanearNombreOnu('  Juan Pérez  López '), 'Juan_Perez_Lopez');
-  assert.strictEqual(sanearNombreOnu('Casa #5 (norte)!'), 'Casa_5_norte');
-  assert.strictEqual(sanearNombreOnu('a-b_c.d'), 'a-b_c.d');
-  assert.strictEqual(sanearNombreOnu('x'.repeat(50)).length, 32);
+  assert.strictEqual(sanearNombreOnu('  Juan Pérez  López '), 'Juan Perez Lopez');
+  assert.strictEqual(sanearNombreOnu('VASQUEZ JHORDAN 88025'), 'VASQUEZ JHORDAN 88025');
+  assert.strictEqual(sanearNombreOnu('SOPLIN OCAMPO 5896 / 300'), 'SOPLIN OCAMPO 5896 / 300');
+  assert.strictEqual(sanearNombreOnu('NUÑEZ (casa) A-B, C.D & E'), 'NUNEZ (casa) A-B, C.D & E');
+  assert.strictEqual(sanearNombreOnu('Casa #5 ?norte!'), 'Casa 5 norte');
+  assert.strictEqual(sanearNombreOnu('x'.repeat(80)).length, 64);
   assert.strictEqual(sanearNombreOnu('***'), '');
   assert.strictEqual(sanearNombreOnu(''), '');
   assert.strictEqual(sanearNombreOnu(null), '');
-  assert.strictEqual(sanearNombreOnu('a\nb; reboot'), 'a_b_reboot'); // sin inyección de comandos
+  assert.strictEqual(sanearNombreOnu('a\nb; reboot'), 'a b reboot'); // sin salto de línea: no puede inyectar comandos
 });
 
 test('buildComandosRenombrar: C300/C320', () => {
   for (const modelo of ['C300', 'C320']) {
     assert.deepStrictEqual(buildComandosRenombrar({ slot: 2, pon: 3, onuId: 15, nombre: 'Juan Perez', modeloOlt: modelo }),
-      ['configure terminal', 'interface gpon-onu_1/2/3:15', 'name Juan_Perez', 'exit', 'exit', 'write']);
+      ['configure terminal', 'interface gpon-onu_1/2/3:15', 'name Juan Perez', 'exit', 'exit', 'write']);
   }
 });
 
