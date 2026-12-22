@@ -540,7 +540,7 @@ export default function OrdenesPage() {
                 {searchOpen ? (
                   <div style={{ position: 'relative', flex: 1 }}>
                     <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--txt-3)' }} />
-                    <input autoFocus placeholder="Buscar abonado, N° orden..." value={filters.search}
+                    <input autoFocus placeholder="Buscar abonado, N° del sistema o del papel..." value={filters.search}
                       onChange={e => { setFilters(p => ({ ...p, search: e.target.value })); setPage(1); }}
                       style={{ width: '100%', padding: '8px 36px 8px 30px', background: 'var(--bg-3)', border: '1px solid var(--border-2)', borderRadius: 8, color: 'var(--txt)', fontSize: 13, outline: 'none' }} />
                     <button onClick={() => { setSearchOpen(false); setFilters(p => ({ ...p, search: '' })); setPage(1); }}
@@ -560,7 +560,7 @@ export default function OrdenesPage() {
           ) : (
             <div style={{ position: 'relative', flex: '1 1 200px' }}>
               <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--txt-3)' }} />
-              <input placeholder="Buscar abonado, N° orden..." value={filters.search}
+              <input placeholder="Buscar abonado, N° del sistema o del papel..." value={filters.search}
                 onChange={e => { setFilters(p => ({ ...p, search: e.target.value })); setPage(1); }}
                 style={{ width: '100%', padding: '7px 10px 7px 30px', background: 'var(--bg-3)', border: '1px solid var(--border-2)', borderRadius: 8, color: 'var(--txt)', fontSize: 12, outline: 'none' }} />
             </div>

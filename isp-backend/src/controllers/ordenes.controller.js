@@ -14,6 +14,19 @@ const {
 const { sedesQueAtiende, filtroSedes, puedeAtender, tecnicoPuedeAtender, tecnicoTrabajaEn, sedesPoolTecnico } = require('../utils/sedeApoyo');
 const { esGerente } = require('../utils/alcance');
 const { normalizarIp, buscarUsosIp } = require('../utils/ipWan');
+const { codigosPorNumeroPapel } = require('../utils/numeroPapel');
+
+// Condición OR de búsqueda: abonado, N° de servicio y N° impreso en el papel
+const filtroBusqueda = (search) => {
+  const codigos = codigosPorNumeroPapel(search);
+  return {
+    OR: [
+      { abonado:   { contains: search, mode: 'insensitive' } },
+      { nServicio: { contains: search } },
+      ...(codigos.length ? [{ codigoSiscadre: { in: codigos } }] : []),
+    ],
+  };
+};
 
 // Tipos que el NOC PUEDE completar opcionalmente (sin técnico)
 const TIPOS_NOC_OPCIONAL = ['RECONEXION_I', 'RECONEXION_D'];
@@ -185,6 +198,7 @@ const listar = async (req, res, next) => {
         const tecnicoPropio = await prisma.tecnico.findUnique({ where: { usuarioId: req.usuario.id }, select: { id: true } });
         const sedesPool = await sedesPoolTecnico({ id: tecnicoPropio?.id, sedeId: miSede });
         where = {
+          deletedAt: null, // nunca órdenes en papelera
           OR: [
             // Sus propias órdenes (ya tomadas por él, en cualquier estado del flujo)
             {
@@ -210,12 +224,7 @@ const listar = async (req, res, next) => {
         ...(estado    && { estado }),
         ...(sedeId    && { sedeId }),
         ...(tecnicoId && { tecnicoId }),
-        ...(search    && {
-          OR: [
-            { abonado:   { contains: search, mode: 'insensitive' } },
-            { nServicio: { contains: search } },
-          ],
-        }),
+        ...(search    && filtroBusqueda(search)),
       };
     } else if (rol === 'ADMIN' || rol === 'SECRETARIA' || rol === 'SUPERVISOR' || rol === 'GERENTE') {
       // Panel Admin: su sede y la que apoya (filtrable a una sola con ?sedeId=)
@@ -228,12 +237,7 @@ const listar = async (req, res, next) => {
         ...(estado    && { estado }),
         ...(tecnicoId && { tecnicoId }),
         ...(tipos     && { tipoOrden: { in: tipos.split(',') } }),
-        ...(search    && {
-          OR: [
-            { abonado:   { contains: search, mode: 'insensitive' } },
-            { nServicio: { contains: search } },
-          ],
-        }),
+        ...(search    && filtroBusqueda(search)),
         ...((fechaDesde || fechaHasta) && {
           fechaFin: {
             ...(fechaDesde && { gte: inicioDiaPeru(fechaDesde) }),
@@ -259,6 +263,11 @@ const listar = async (req, res, next) => {
     
     // Rol TÉCNICO: camino simple y directo, sin la lógica de prioridades de NOC/Admin
     if (rol === 'TECNICO') {
+      // Límite efectivo alto: la app 1.0 pide una sola página (limit=100) y el pool puede
+      // tener cientos de órdenes. Se usa el mismo valor en skip, take y meta para que
+      // una app que pagina no reciba duplicados ni se salte órdenes.
+      const limiteTec = Math.min(Math.max(Number(limit) || 20, 500), 1000);
+      const paginaTec = Math.max(Number(page) || 1, 1);
       const totalTecnico = await prisma.ordenServicio.count({ where });
       const ordenesTecnico = await prisma.ordenServicio.findMany({
         where,
@@ -274,12 +283,12 @@ const listar = async (req, res, next) => {
           sede: { select: { id: true, nombre: true, ciudad: true } },
         },
         orderBy: { createdAt: 'desc' },
-        skip: (Number(page) - 1) * Number(limit),
-        take: Number(limit),
+        skip: (paginaTec - 1) * limiteTec,
+        take: limiteTec,
       });
       return res.json({
         data: ordenesTecnico,
-        meta: { total: totalTecnico, page: Number(page), limit: Number(limit), pages: Math.ceil(totalTecnico / Number(limit)) },
+        meta: { total: totalTecnico, page: paginaTec, limit: limiteTec, pages: Math.ceil(totalTecnico / limiteTec) },
       });
     }
 
@@ -1424,12 +1433,7 @@ const exportarCsv = async (req, res, next) => {
         ...(estado    && { estado }),
         ...(sedeId    && { sedeId }),
         ...(tecnicoId && { tecnicoId }),
-        ...(search    && {
-          OR: [
-            { abonado:   { contains: search, mode: 'insensitive' } },
-            { nServicio: { contains: search } },
-          ],
-        }),
+        ...(search    && filtroBusqueda(search)),
       };
     } else {
       // ADMIN / SECRETARIA: su sede y la que apoya (mismo filtro que listar)
@@ -1442,12 +1446,7 @@ const exportarCsv = async (req, res, next) => {
         ...(estado    && { estado }),
         ...(tecnicoId && { tecnicoId }),
         ...(tipos     && { tipoOrden: { in: tipos.split(',') } }),
-        ...(search    && {
-          OR: [
-            { abonado:   { contains: search, mode: 'insensitive' } },
-            { nServicio: { contains: search } },
-          ],
-        }),
+        ...(search    && filtroBusqueda(search)),
         ...((fechaDesde || fechaHasta) && {
           fechaFin: {
             ...(fechaDesde && { gte: inicioDiaPeru(fechaDesde) }),
