@@ -196,6 +196,7 @@ app.listen(PORT, () => {
 
   // Monitoreo de caídas de ONUs: lectura de respaldo (MONITOREO_OLT) y receptor de traps (SNMP_TRAPS)
   require('./jobs/monitoreoOlt').iniciarMonitoreoOlt();
+  require('./jobs/limpiezaOnus').iniciarLimpiezaOnus();
   require('./jobs/snmpTraps').iniciarSnmpTraps().catch(e => console.error('[snmp-traps]', e.message));
 });
 

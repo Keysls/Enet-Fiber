@@ -1157,3 +1157,43 @@ model OltTrap {
   @@index([recibidoEn], map: "olt_traps_fecha_idx")
   @@map("olt_traps")
 }
+
+// Limpiar ONUs caídas: cada ONU borrada (u omitida) de la OLT, con el respaldo de su configuración
+model OnuLimpieza {
+  id         String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  oltId      String    @map("olt_id")
+  oltNombre  String    @map("olt_nombre") @db.VarChar(150)
+  puerto     String    @db.VarChar(20)
+  onuId      Int       @map("onu_id")
+  serie      String?   @db.VarChar(40)
+  nombre     String?   @db.VarChar(200)
+  estado     String?   @db.VarChar(30)
+  desde      DateTime? @db.Timestamp(3)
+  horasCaida Int       @default(0) @map("horas_caida")
+  respaldo   String?
+  automatica Boolean   @default(false)
+  usuarioId  String?   @map("usuario_id")
+  ok         Boolean   @default(false)
+  motivo     String?
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamp(3)
+
+  @@index([oltId], map: "onu_limpiezas_olt_idx")
+  @@index([createdAt], map: "onu_limpiezas_fecha_idx")
+  @@map("onu_limpiezas")
+}
+
+// Aviso automático: propuesta de limpieza pendiente de autorizar por un administrador
+model OnuLimpiezaPropuesta {
+  id              String    @id @default(dbgenerated("(gen_random_uuid())::text"))
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamp(3)
+  estado          String    @default("PENDIENTE") @db.VarChar(12) // PENDIENTE | AUTORIZADA | RECHAZADA | VENCIDA
+  horasMin        Int       @default(42) @map("horas_min")
+  items           Json      @default("[]")
+  puertosOmitidos Json      @default("[]") @map("puertos_omitidos")
+  resueltaPor     String?   @map("resuelta_por")
+  resueltaEn      DateTime? @map("resuelta_en") @db.Timestamp(3)
+  resultado       Json?
+
+  @@index([estado, createdAt], map: "onu_limpieza_propuestas_estado_idx")
+  @@map("onu_limpieza_propuestas")
+}

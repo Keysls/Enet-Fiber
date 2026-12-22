@@ -181,6 +181,17 @@ export const monitoreoApi = {
   leerAhora:     (oltId)    => api.post(`/olt/${oltId}/monitoreo/leer-ahora`, null, { timeout: 90000 }),
   renombrarOnu:  (oltId, slot, puerto, onuId, nombre) => api.put(`/olt/${oltId}/onus/${slot}/${puerto}/${onuId}/nombre`, { nombre }, { timeout: 90000 }),
   sincronizar:   (oltId)    => api.post(`/olt/${oltId}/sincronizar`, null, { timeout: 200000 }),
+  // Consola SSH (solo SUPERADMIN) y MACs
+  consola:       (oltId, comandos, confirmado = false) => api.post(`/olt/${oltId}/consola`, { comandos, confirmado }, { timeout: 90000 }),
+  macsOnu:       (oltId, slot, puerto, onuId) => api.get(`/olt/${oltId}/onus/${slot}/${puerto}/${onuId}/macs`, { timeout: 120000 }),
+  buscarMac:     (mac, vivo = false) => api.get('/olt/buscar-mac', { params: { mac, vivo: vivo ? 1 : 0 }, timeout: 600000 }),
+  // Limpiar ONUs caídas (borrar de la OLT) y aviso automático por autorizar. La config va en config()/guardarConfig().
+  limpiezaVistaPrevia: (oltId, horas) => api.get('/olt/limpieza/vista-previa', { params: { oltId, horas }, timeout: 60000 }),
+  limpiezaEjecutar:    (seleccion, horas) => api.post('/olt/limpieza/ejecutar', { seleccion, horas }, { timeout: 2400000 }),
+  limpiezaHistorial:   (params) => api.get('/olt/limpieza/historial', { params }),
+  limpiezaPropuesta:   () => api.get('/olt/limpieza/propuesta'),
+  limpiezaAutorizar:   (id, seleccion) => api.post(`/olt/limpieza/propuesta/${id}/autorizar`, { seleccion }, { timeout: 2400000 }),
+  limpiezaRechazar:    (id) => api.post(`/olt/limpieza/propuesta/${id}/rechazar`),
 };
 
 export const equiposCabeceraApi = {

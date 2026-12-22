@@ -72,6 +72,8 @@ function ModalConfig({ open, onClose }) {
       activo: !!f.activo, trapsActivos: !!f.trapsActivos,
       intervaloMin: Number(f.intervaloMin), umbralCaja: Number(f.umbralCaja), umbralLuz: Number(f.umbralLuz),
       retencionEventosDias: Number(f.retencionEventosDias), retencionResumenDias: Number(f.retencionResumenDias),
+      limpiezaActiva: !!f.limpiezaActiva, limpiezaCadaDias: Number(f.limpiezaCadaDias),
+      limpiezaHorasMin: Number(f.limpiezaHorasMin), limpiezaMax: Number(f.limpiezaMax),
     }),
     onSuccess: () => { toast.success('Configuración guardada'); qc.invalidateQueries({ queryKey: ['monitoreo-config'] }); onClose(); },
     onError: (e) => setError(e.response?.data?.error || 'No se pudo guardar la configuración'),
@@ -93,6 +95,19 @@ function ModalConfig({ open, onClose }) {
           {num('umbralLuz', 'Umbral de corte de luz (clientes)', 'Clientes en Dying gasp para alertar corte de luz')}
           {num('retencionEventosDias', 'Retención de eventos (días)')}
           {num('retencionResumenDias', 'Retención de resúmenes (días)')}
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--txt)' }}>Aviso automático de limpieza</div>
+            <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>
+              Cada cierto tiempo (entre 3:00 y 5:00, hora de Lima) se avisa de las ONUs caídas por muchas horas. No se borra nada hasta que un administrador lo autorice en Monitoreo OLT.
+            </div>
+            {check('limpiezaActiva', 'Activar el aviso automático')}
+            <Select label="Avisar cada" value={f.limpiezaCadaDias ?? 7} onChange={e => setF({ ...f, limpiezaCadaDias: Number(e.target.value) })}>
+              {[...new Set([3, 5, 7, 10, 14, Number(f.limpiezaCadaDias) || 7])].sort((a, b) => a - b).map(d => <option key={d} value={d}>{d} días</option>)}
+            </Select>
+            {num('limpiezaHorasMin', 'Horas mínimas caída', 'Solo cuentan las ONUs con más de estas horas en rojo (42 por defecto)')}
+            {num('limpiezaMax', 'Máximo por aviso (ONUs)', 'Tope de ONUs que entran en cada aviso')}
+            <div style={{ fontSize: 11, color: 'var(--txt-3)' }}>Última revisión: {f.limpiezaUltima ? fechaHoraPeru(f.limpiezaUltima) : 'nunca'}</div>
+          </div>
           <SeccionWhatsApp open={open} />
           {error && <div style={{ fontSize: 12, color: 'var(--red)', background: 'var(--red-bg)', padding: '8px 12px', borderRadius: 6 }}>{error}</div>}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>

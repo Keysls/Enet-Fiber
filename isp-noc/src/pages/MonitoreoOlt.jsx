@@ -2,12 +2,17 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Router, RefreshCw, Activity, Unplug, Search, ChevronDown, ChevronRight, ArrowUp, ArrowDown, History, Zap, Siren, Printer, TrendingDown, X, LineChart, ListTree, MoreHorizontal, ChevronsDownUp, ChevronsUpDown, Check, Pencil, RefreshCcw } from 'lucide-react';
+import { Router, RefreshCw, Activity, Unplug, Search, ChevronDown, ChevronRight, ArrowUp, ArrowDown, History, Zap, Siren, Printer, TrendingDown, X, LineChart, ListTree, MoreHorizontal, ChevronsDownUp, ChevronsUpDown, Check, Pencil, RefreshCcw, TerminalSquare, Trash2, AlertTriangle } from 'lucide-react';
 import { oltApi, monitoreoApi } from '../services/api';
 import { useAuthStore } from '../store/auth.store';
 import HistorialOnu from '../components/monitoreo/HistorialOnu';
 import GraficosOlt from '../components/monitoreo/GraficosOlt';
 import CaidasOlt, { FILTRO_CAIDAS_INICIAL } from '../components/monitoreo/CaidasOlt';
+import ConsolaSsh from '../components/monitoreo/ConsolaSsh';
+import MacsOnu from '../components/monitoreo/MacsOnu';
+import BuscarMac from '../components/monitoreo/BuscarMac';
+import LimpiezaOnus from '../components/monitoreo/LimpiezaOnus';
+import { normalizarMac } from '../utils/mac';
 import ExportarOnus, { imprimirLista, descargarArchivo } from '../components/monitoreo/ExportarOnus';
 import { haceCuanto, duracion, TIPOS_ALERTA } from '../utils/monitoreo';
 import { colorRx, pasaFiltro, FILTROS, etiquetaFiltro, peoresRx, esCaida } from '../utils/potenciaOnu';
@@ -110,6 +115,8 @@ const textoDesde = (o) => {
 const HistorialCtx = createContext(null);
 // Permite cambiar el nombre de una ONU en la OLT (null si el rol no puede)
 const RenombrarCtx = createContext(null);
+// Permite ver las MAC de una ONU (null si el rol no puede)
+const MacsCtx = createContext(null);
 
 // Misma regla que el servidor: letras, números, espacios y . , - / ( ) & ; sin tildes; máx. 64
 const sanearNombre = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').replace(/[^A-Za-z0-9 .,\/()&-]/g, '').replace(/ {2,}/g, ' ').trim().slice(0, 64).trim();
@@ -171,6 +178,7 @@ const ORD_ONU = {
 function TablaOnus({ onus, mostrarPuerto, onElegir, filaSel }) {
   const abrirHistorial = useContext(HistorialCtx);
   const renombrar = useContext(RenombrarCtx);
+  const verMacs = useContext(MacsCtx);
   const [orden, setOrden] = useState(null); // { k, dir }
   const th = { textAlign: 'left', padding: '8px 10px', fontSize: 10, color: 'var(--txt-3)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', position: 'sticky', top: 0, zIndex: 1, background: 'var(--bg-2)' };
   const td = { padding: '8px 10px', fontSize: 12, borderBottom: '1px solid var(--border)', verticalAlign: 'top' };
@@ -196,10 +204,18 @@ function TablaOnus({ onus, mostrarPuerto, onElegir, filaSel }) {
     </th>
   );
   const lapiz = (o) => renombrar && (
-    <button title="Cambiar nombre en la OLT" aria-label="Cambiar nombre en la OLT" onClick={(e) => { e.stopPropagation(); renombrar(o); }}
-      style={{ marginLeft: 6, verticalAlign: 'middle', display: 'inline-flex', alignItems: 'center', padding: 3, borderRadius: 4, cursor: 'pointer', border: '1px solid var(--border-2)', background: 'transparent', color: 'var(--txt-3)' }}>
-      <Pencil size={11} />
-    </button>
+    <>
+      <button title="Cambiar nombre en la OLT" aria-label="Cambiar nombre en la OLT" onClick={(e) => { e.stopPropagation(); renombrar(o); }}
+        style={{ marginLeft: 6, verticalAlign: 'middle', display: 'inline-flex', alignItems: 'center', padding: 3, borderRadius: 4, cursor: 'pointer', border: '1px solid var(--border-2)', background: 'transparent', color: 'var(--txt-3)' }}>
+        <Pencil size={11} />
+      </button>
+      {verMacs && (
+        <button title="Ver MAC de la ONU y de los equipos detrás" aria-label="Ver MAC" onClick={(e) => { e.stopPropagation(); verMacs(o); }}
+          style={{ marginLeft: 4, verticalAlign: 'middle', display: 'inline-flex', alignItems: 'center', padding: '2px 5px', borderRadius: 4, cursor: 'pointer', border: '1px solid var(--border-2)', background: 'transparent', color: 'var(--txt-3)', fontSize: 9, fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+          MAC
+        </button>
+      )}
+    </>
   );
   return (
     <div style={{ overflow: 'auto', maxHeight: '60vh' }}>
@@ -495,9 +511,17 @@ export default function MonitoreoOlt() {
   const puertoInicial = useRef(params.get('puerto') || null); // ?puerto=1/3/12 desde una alerta
   const [onuHistorial, setOnuHistorial] = useState(null);
   const [onuRenombrar, setOnuRenombrar] = useState(null);
+  const [onuMacs, setOnuMacs] = useState(null);
+  const [verLimpieza, setVerLimpieza] = useState(null); // 'manual' | 'propuesta'
+  const marcarTrasCambio = useRef(null); // resultado de búsqueda por MAC en otra OLT: se marca al cargar su árbol
   const rolUsuario = useAuthStore(s => s.usuario?.rol);
   const puedeEditar = rolUsuario === 'SUPERADMIN' || rolUsuario === 'OPERADOR_NOC';
   const [menuMas, setMenuMas] = useState(false);
+  // Aviso automático: limpieza de ONUs caídas pendiente de autorizar (SUPERADMIN y OPERADOR_NOC)
+  const { data: limpiezaPend } = useQuery({
+    queryKey: ['limpieza-propuesta'], enabled: puedeEditar, retry: false, refetchInterval: 5 * 60 * 1000,
+    queryFn: () => monitoreoApi.limpiezaPropuesta().then(r => r.data.propuesta),
+  });
   const [verAlertas, setVerAlertas] = useState(false);
   const menuRef = useRef(null);
   const [filtroCaidas, setFiltroCaidas] = useState(FILTRO_CAIDAS_INICIAL);
@@ -506,7 +530,8 @@ export default function MonitoreoOlt() {
   const qc = useQueryClient();
 
   // Pestaña activa en la URL (?tab=caidas | graficos); sin parámetro = Puertos
-  const tab = ['caidas', 'graficos'].includes(params.get('tab')) ? params.get('tab') : 'puertos';
+  const esSuper = rolUsuario === 'SUPERADMIN';
+  const tab = ['caidas', 'graficos', ...(esSuper ? ['consola'] : [])].includes(params.get('tab')) ? params.get('tab') : 'puertos';
   const setTab = (t) => setParams(prev => {
     const n = new URLSearchParams(prev);
     if (t === 'puertos') n.delete('tab'); else n.set('tab', t);
@@ -680,6 +705,8 @@ export default function MonitoreoOlt() {
   const resultados = q ? todasOnus.filter(o =>
     [o.nombre, o.descripcion, o.serie, o.cliente?.abonado, o.cliente?.contrato]
       .some(v => v && String(v).toLowerCase().includes(q))) : null;
+  const macBuscada = normalizarMac(busqueda);
+  const onuSel = filaSel ? todasOnus.find(o => `${o.puertoId}-${o.onuId}` === filaSel) || null : null;
 
   const claveLs = `noc.olt.plegadas.${oltId}`;
   useEffect(() => {
@@ -716,6 +743,24 @@ export default function MonitoreoOlt() {
   const elegirResultado = (o) => {
     setAbierto({ slot: o.slot, puerto: o.puertoId }); setFilaSel(`${o.puertoId}-${o.onuId}`); setBusqueda('');
   };
+  // Resultado de "Buscar MAC": misma OLT → abre el puerto; otra OLT → cambia de OLT y marca al cargar
+  const elegirPorMac = (r) => {
+    const [, slot] = r.puerto.split('/');
+    if (r.oltId === oltId) {
+      setAbierto({ slot: Number(slot), puerto: r.puerto }); setFilaSel(`${r.puerto}-${r.onuId}`); setBusqueda('');
+    } else {
+      marcarTrasCambio.current = r;
+      cambiarOlt(r.oltId);
+    }
+  };
+  useEffect(() => {
+    const r = marcarTrasCambio.current;
+    if (!r || !arbol || r.oltId !== oltId) return;
+    const sl = arbol.slots.find(s => s.puertos.some(p => p.puerto === r.puerto));
+    marcarTrasCambio.current = null;
+    if (!sl) return;
+    setAbierto({ slot: sl.slot, puerto: r.puerto }); setFilaSel(`${r.puerto}-${r.onuId}`);
+  }, [arbol, oltId]);
   // Llegada desde una alerta (?puerto=1/3/12): se abre ese puerto una sola vez
   useEffect(() => {
     const pu = puertoInicial.current;
@@ -750,8 +795,16 @@ export default function MonitoreoOlt() {
   return (
     <HistorialCtx.Provider value={oltId ? setOnuHistorial : null}>
     <RenombrarCtx.Provider value={oltId && puedeEditar ? setOnuRenombrar : null}>
+    <MacsCtx.Provider value={oltId && puedeEditar ? setOnuMacs : null}>
     <div style={{ padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <style>{ESTILOS}</style>
+      {puedeEditar && limpiezaPend && (
+        <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 14px', borderRadius: 8, background: 'var(--yellow-bg)', borderLeft: '3px solid var(--yellow)', fontSize: 12 }}>
+          <AlertTriangle size={15} color="var(--yellow)" />
+          <span style={{ color: 'var(--txt)', fontWeight: 600 }}>Hay una limpieza pendiente de autorizar ({(limpiezaPend.items || []).length} ONUs)</span>
+          <Btn size="sm" variant="yellow" onClick={() => setVerLimpieza('propuesta')} style={{ marginLeft: 'auto' }}>Revisar</Btn>
+        </div>
+      )}
       <Card style={{ padding: '10px 14px' }}>
         <div className="mo-fila" style={{ gap: 10 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title="SNMP · solo lectura">
@@ -781,6 +834,10 @@ export default function MonitoreoOlt() {
               <Btn size="sm" variant="ghost" icon={<RefreshCcw size={13} />} onClick={() => sincronizar.mutate()} disabled={!oltId || sincronizar.isPending}
                 loading={sincronizar.isPending} style={{ padding: '6px 12px' }}
                 title="Lee toda la OLT y agrega, actualiza o quita ONUs en el panel">Sincronizar</Btn>
+            )}
+            {puedeEditar && (
+              <Btn size="sm" variant="ghost" icon={<Trash2 size={13} />} onClick={() => setVerLimpieza('manual')} disabled={!oltId} style={{ padding: '6px 12px' }}
+                title="Borra de la OLT las ONUs que llevan muchas horas caídas (con vista previa y respaldo)">Limpiar caídas</Btn>
             )}
             <div ref={menuRef} style={{ position: 'relative' }}>
               <Btn variant="ghost" size="sm" icon={<MoreHorizontal size={14} />} onClick={() => setMenuMas(v => !v)} style={{ padding: '6px 10px' }}>Más</Btn>
@@ -852,7 +909,7 @@ export default function MonitoreoOlt() {
         {arbol && (
           <div className="mo-fila" style={{ marginTop: 8, justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', gap: 2 }}>
-              {[{ k: 'puertos', label: 'Puertos', icon: <ListTree size={14} /> }, { k: 'caidas', label: 'Caídas', icon: <TrendingDown size={14} /> }, { k: 'graficos', label: 'Gráficos', icon: <LineChart size={14} /> }].map(t => (
+              {[{ k: 'puertos', label: 'Puertos', icon: <ListTree size={14} /> }, { k: 'caidas', label: 'Caídas', icon: <TrendingDown size={14} /> }, { k: 'graficos', label: 'Gráficos', icon: <LineChart size={14} /> }, ...(esSuper ? [{ k: 'consola', label: 'Consola SSH', icon: <TerminalSquare size={14} /> }] : [])].map(t => (
                 <button key={t.k} className="mo-tab" onClick={() => setTab(t.k)} style={{
                   borderBottom: `2px solid ${tab === t.k ? 'var(--accent)' : 'transparent'}`, color: tab === t.k ? 'var(--accent)' : 'var(--txt-3)',
                 }}>{t.icon}{t.label}</button>
@@ -862,7 +919,7 @@ export default function MonitoreoOlt() {
               <div style={{ position: 'relative', flex: '0 1 340px', minWidth: 200 }}>
                 <Search size={14} style={{ position: 'absolute', left: 10, top: 8, color: 'var(--txt-3)' }} />
                 <input value={busqueda} onChange={e => setBusqueda(e.target.value)}
-                  placeholder="Buscar nombre, SN o contrato…"
+                  placeholder="Buscar nombre, SN, contrato o MAC…"
                   style={{ width: '100%', padding: '6px 10px 6px 30px', background: 'var(--bg-3)', border: '1px solid var(--border-2)', borderRadius: 6, color: 'var(--txt)', fontSize: 12, fontFamily: 'var(--font-mono)', outline: 'none' }} />
               </div>
             )}
@@ -900,12 +957,14 @@ export default function MonitoreoOlt() {
             <CaidasOlt oltId={oltId} olt={arbol.olt} sede={sedeNombre} slots={slots} filtro={filtroCaidas} setFiltro={setFiltroCaidas}
               onHistorial={(i) => setOnuHistorial({ nombre: i.nombre, cliente: i.cliente, serie: i.serie, puertoId: i.puerto, onuId: i.onuId })} onIrAPuerto={irAPuerto} />
           )}
+          {tab === 'consola' && esSuper && <ConsolaSsh oltId={oltId} olt={arbol.olt} onuSel={onuSel} />}
           {tab === 'graficos' && (
             <GraficosOlt oltId={oltId} puerto={abierto?.puerto} dias={diasGraf} setDias={setDiasGraf} alcance={alcanceGraf} setAlcance={setAlcanceGraf} onHora={verCaidasDeHora} />
           )}
           {tab === 'puertos' && (
             <>
-            {resultados && (
+            {macBuscada && <BuscarMac mac12={macBuscada} oltActual={oltId} onElegir={elegirPorMac} />}
+            {resultados && !(macBuscada && resultados.length === 0) && (
               <Card style={{ padding: 12 }}>
                 <div style={{ fontSize: 11, color: 'var(--txt-3)', marginBottom: 6 }}>{resultados.length} resultado(s)</div>
                 <TablaOnus onus={resultados} mostrarPuerto onElegir={elegirResultado} />
@@ -953,6 +1012,9 @@ export default function MonitoreoOlt() {
           <ArrowUp size={18} />
         </button>
       )}
+      {verLimpieza === 'manual' && oltId && <LimpiezaOnus oltId={oltId} oltNombre={arbol?.olt?.nombre} onCerrar={() => setVerLimpieza(null)} />}
+      {verLimpieza === 'propuesta' && limpiezaPend && <LimpiezaOnus propuesta={limpiezaPend} onCerrar={() => setVerLimpieza(null)} />}
+      {onuMacs && <MacsOnu oltId={oltId} onu={onuMacs} onCerrar={() => setOnuMacs(null)} />}
       {onuRenombrar && <ModalRenombrar oltId={oltId} onu={onuRenombrar} onCerrar={() => setOnuRenombrar(null)} />}
       {onuHistorial && <HistorialOnu oltId={oltId} onu={onuHistorial} onCerrar={() => setOnuHistorial(null)} />}
       {arbol && verExportar && (
@@ -961,6 +1023,7 @@ export default function MonitoreoOlt() {
       )}
       {arbol && verPeores && <ModalPeores open onClose={() => setVerPeores(false)} onus={todasOnus} arbol={arbol} sede={sedeNombre} pendientes={pendientes} />}
     </div>
+    </MacsCtx.Provider>
     </RenombrarCtx.Provider>
     </HistorialCtx.Provider>
   );

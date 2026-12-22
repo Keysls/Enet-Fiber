@@ -156,12 +156,12 @@ const runTelnet = (host, port, usuario, password, comandos, timeoutMs = 60000) =
 // ─────────────────────────────────────────────────────────────
 // runComandos — SSH primero, fallback a Telnet
 // ─────────────────────────────────────────────────────────────
-const runComandos = async (olt, comandos) => {
+const runComandos = async (olt, comandos, timeoutMs = 60000) => {
   console.log(`[OLT] Conectando a ${olt.nombre} (${olt.direccionIp}) via SSH...`);
   try {
     const output = await runSsh(
       olt.direccionIp, olt.puertoSsh,
-      olt.usuario, olt.password, comandos
+      olt.usuario, olt.password, comandos, timeoutMs
     );
     console.log(`[OLT] SSH OK — ${olt.nombre}`);
     return output;
@@ -170,7 +170,7 @@ const runComandos = async (olt, comandos) => {
     try {
       const output = await runTelnet(
         olt.direccionIp, olt.puertoTelnet,
-        olt.usuario, olt.password, comandos
+        olt.usuario, olt.password, comandos, timeoutMs
       );
       console.log(`[OLT] Telnet OK — ${olt.nombre}`);
       return output;

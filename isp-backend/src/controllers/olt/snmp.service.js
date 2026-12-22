@@ -607,7 +607,17 @@ const renombrarEnCache = (olt, slot, puerto, onuId, nombre) => {
   }
 };
 
+// Tras borrar ONUs de la OLT (limpieza): salen de la caché en memoria para que el panel no las muestre. Solo toca memoria.
+const quitarDeCache = (olt, slot, puerto, onuIds) => {
+  const ids = new Set((onuIds || []).map(Number));
+  const pt = buscarPuerto(cache.get(K(olt))?.datos.slots || [], Number(slot), Number(puerto));
+  const puertoCache = cachePuertos.get(`${K(olt)}|${Number(slot)}/${Number(puerto)}`)?.puerto;
+  for (const p of [pt, puertoCache]) {
+    if (p && Array.isArray(p.onus)) p.onus = p.onus.filter(o => !ids.has(o.onuId));
+  }
+};
+
 module.exports = {
-  renombrarEnCache, crearSesion, probar, leerArbol, arbolRapido, leerPuerto, pedirPotencias, leerEstados, detalleOnu,
+  quitarDeCache, renombrarEnCache, crearSesion, probar, leerArbol, arbolRapido, leerPuerto, pedirPotencias, leerEstados, detalleOnu,
   armarArbol, armarArbolBase, armarPuerto, fusionarPuerto, aMapa, clientesPorSerie,
 };

@@ -7,6 +7,8 @@ const fabricantes  = require('../../controllers/olt/fabricantes.controller');
 const snmpCtrl     = require('../../controllers/olt/snmp.controller');
 const monCtrl      = require('../../controllers/olt/monitoreo.controller');
 const gestionCtrl  = require('../../controllers/olt/onu-gestion.controller');
+const consolaCtrl  = require('../../controllers/olt/consola.controller');
+const limpiezaCtrl = require('../../controllers/olt/limpieza.controller');
 const { authMiddleware, requireRol } = require('../../middleware/auth.middleware');
 
 router.use(authMiddleware);
@@ -34,6 +36,14 @@ router.get('/:id/snmp/onu/:slot/:puerto/:onuId',  rolesSnmp, snmpCtrl.detalleOnu
 // Rutas fijas antes de las genéricas /:id.
 const rolesMon  = requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'); // ADMIN solo ve su sede
 const rolesNoc  = requireRol('SUPERADMIN', 'OPERADOR_NOC');
+router.get('/buscar-mac',                         rolesNoc, consolaCtrl.buscarMac); // antes de /:id
+// Limpiar ONUs caídas (rutas fijas, antes de /:id). La config del aviso automático va en /monitoreo/config.
+router.get('/limpieza/vista-previa',              rolesNoc, limpiezaCtrl.vistaPrevia);
+router.post('/limpieza/ejecutar',                 rolesNoc, limpiezaCtrl.ejecutar);
+router.get('/limpieza/historial',                 rolesNoc, limpiezaCtrl.historial);
+router.get('/limpieza/propuesta',                 rolesNoc, limpiezaCtrl.propuesta);
+router.post('/limpieza/propuesta/:id/autorizar',  rolesNoc, limpiezaCtrl.autorizar);
+router.post('/limpieza/propuesta/:id/rechazar',   rolesNoc, limpiezaCtrl.rechazar);
 router.get('/monitoreo/config',                   rolesNoc, monCtrl.obtenerConfig);
 router.put('/monitoreo/config',                   requireRol('SUPERADMIN'), monCtrl.guardarConfig);
 router.get('/monitoreo/whatsapp',                 requireRol('SUPERADMIN'), monCtrl.whatsappEstado);
@@ -53,6 +63,10 @@ router.post('/:id/monitoreo/leer-ahora',          rolesNoc, monCtrl.leerAhora);
 // Panel Monitoreo OLT: cambiar nombre de una ONU (SSH, mismos roles que autorizar) y sincronizar (mismos roles que "Leer ahora")
 router.put('/:id/onus/:slot/:puerto/:onuId/nombre', rolesNoc, gestionCtrl.renombrarOnu);
 router.post('/:id/sincronizar',                   rolesNoc, gestionCtrl.sincronizar);
+
+// Consola SSH (solo SUPERADMIN) y MACs (de una ONU y búsqueda por MAC)
+router.post('/:id/consola',                       requireRol('SUPERADMIN'), consolaCtrl.ejecutarConsola);
+router.get('/:id/onus/:slot/:puerto/:onuId/macs', rolesNoc, consolaCtrl.macsOnu);
 
 // ── CRUD OLTs ─────────────────────────────────────────────────
 router.get('/',             requireRol('SUPERADMIN', 'ADMIN'), ctrl.listar);

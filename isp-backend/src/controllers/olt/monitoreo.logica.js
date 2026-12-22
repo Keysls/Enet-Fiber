@@ -11,7 +11,13 @@ const FALLOS_PARA_ALERTA = 2;  // lecturas seguidas sin respuesta
 const CONFIG_PREDETERMINADA = {
   activo: true, intervaloMin: 20, umbralCaja: 4, umbralLuz: 4, trapsActivos: true,
   retencionEventosDias: 180, retencionResumenDias: 90,
+  // Aviso automático de limpieza de ONUs caídas (genera una propuesta que un administrador autoriza)
+  limpiezaActiva: false, limpiezaCadaDias: 7, limpiezaHorasMin: 42, limpiezaMax: 30, limpiezaUltima: null,
 };
+
+// Rangos de los campos de limpieza (opcionales al guardar: si no vienen, se conservan los vigentes)
+const RANGOS_LIMPIEZA = { limpiezaCadaDias: [1, 60], limpiezaHorasMin: [1, 8760], limpiezaMax: [1, 200] };
+const fechaValida = (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 
 const entero = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
@@ -22,12 +28,22 @@ const normalizarConfig = (raw) => {
   for (const k of ['activo', 'trapsActivos']) if (typeof r[k] === 'boolean') c[k] = r[k];
   const rangos = { intervaloMin: [5, 120], umbralCaja: [2, 100], umbralLuz: [2, 100], retencionEventosDias: [7, 3650], retencionResumenDias: [7, 3650] };
   for (const [k, [a, b]] of Object.entries(rangos)) if (entero(r[k], a, b)) c[k] = r[k];
+  if (typeof r.limpiezaActiva === 'boolean') c.limpiezaActiva = r.limpiezaActiva;
+  for (const [k, [a, b]] of Object.entries(RANGOS_LIMPIEZA)) if (entero(r[k], a, b)) c[k] = r[k];
+  if (fechaValida(r.limpiezaUltima)) c.limpiezaUltima = r.limpiezaUltima;
   return c;
 };
 
 // Valida el cuerpo del PUT. Devuelve { ok, error?, valor? }
-const validarConfig = (body) => {
-  const b = body || {};
+// previo: configuración vigente; aporta los campos de limpieza que el cuerpo no traiga y limpiezaUltima (solo la fija el servidor).
+const validarConfig = (body, previo = null) => {
+  const b = { ...(body || {}) };
+  const p = normalizarConfig(previo);
+  for (const k of ['limpiezaActiva', ...Object.keys(RANGOS_LIMPIEZA)]) if (b[k] === undefined) b[k] = p[k];
+  b.limpiezaUltima = p.limpiezaUltima;
+  if (typeof b.limpiezaActiva !== 'boolean') return { ok: false, error: 'limpiezaActiva debe ser verdadero o falso' };
+  for (const [k, [a, bMax]] of Object.entries(RANGOS_LIMPIEZA))
+    if (!entero(b[k], a, bMax)) return { ok: false, error: `${k} debe ser un entero entre ${a} y ${bMax}` };
   for (const k of ['activo', 'trapsActivos'])
     if (typeof b[k] !== 'boolean') return { ok: false, error: `${k} debe ser verdadero o falso` };
   const rangos = {

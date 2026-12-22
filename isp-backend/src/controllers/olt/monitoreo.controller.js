@@ -61,7 +61,7 @@ const obtenerConfig = async (req, res, next) => {
 // PUT /api/olt/monitoreo/config (SUPERADMIN)
 const guardarConfig = async (req, res, next) => {
   try {
-    const v = L.validarConfig(req.body);
+    const v = L.validarConfig(req.body, await svc.leerConfig({ fresco: true }));
     if (!v.ok) return res.status(400).json({ error: v.error });
     res.json(await svc.guardarConfig(v.valor, req.usuario.email || req.usuario.id));
   } catch (err) { next(err); }

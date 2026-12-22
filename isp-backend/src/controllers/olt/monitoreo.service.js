@@ -40,6 +40,12 @@ const guardarConfig = async (valor, quien) => {
   return valor;
 };
 
+// Fecha de la última revisión del aviso automático de limpieza (solo la fija el servidor)
+const marcarLimpiezaUltima = async (fecha = new Date()) => {
+  const actual = await leerConfig({ fresco: true });
+  return guardarConfig({ ...actual, limpiezaUltima: fecha.toISOString() }, 'sistema');
+};
+
 // ── Telegram (opcional) ───────────────────────────────────────
 const horaPeru = (fecha = new Date()) =>
   new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short' }).format(fecha);
@@ -312,6 +318,6 @@ const limpiarRetencion = async () => {
 };
 
 module.exports = {
-  leerConfig, guardarConfig, procesarLectura, registrarFallo, leerYProcesar, oltsMonitoreables, limpiarRetencion,
+  leerConfig, guardarConfig, marcarLimpiezaUltima, procesarLectura, registrarFallo, leerYProcesar, oltsMonitoreables, limpiarRetencion,
   horaPeru, enviarTelegram, textoTelegram, notificarAlerta, notificarResuelta, MIN_ENTRE_LECTURAS_MS,
 };
