@@ -242,6 +242,8 @@ export const onusApi = {
   crear:           (data)      => api.post('/onus', data),
   actualizarCodigo:(id, data)  => api.patch(`/onus/${id}/codigo`, data),
   reglas:          ()          => api.get('/onus/reglas'),
+  estadoCodigo:    (codigo, sedeId) => api.get('/onus/estado-codigo', { params: { codigo, ...(sedeId && { sedeId }) } }),
+  reingresar:      (data)      => api.post('/onus/reingresar', data),
 };
  
 export const planesApi = {

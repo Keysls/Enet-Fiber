@@ -14,6 +14,8 @@ router.post('/reglas/probar', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'),
 router.post('/reglas', requireRol('SUPERADMIN'), reglas.crear);
 router.patch('/reglas/:id', requireRol('SUPERADMIN'), reglas.editar);
 router.get('/codigos-por-revisar', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC', 'GERENTE'), reglas.porRevisar);
+router.get('/estado-codigo', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'), ctrl.estadoCodigo);
+router.post('/reingresar', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'), ctrl.reingresar);
 router.post('/', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'), ctrl.crear);
 router.patch('/:id/codigo', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'), ctrl.actualizarCodigo);
 

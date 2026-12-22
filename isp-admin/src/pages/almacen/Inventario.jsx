@@ -460,6 +460,93 @@ function OnuPanelInline({ sedeId, productoId, selectedIds, onChange }) {
   );
 }
 
+// Tarjeta de situación de un PON-SN ya registrado (ONU reciclada/recogida) con opción de reingresarla al almacén.
+// No muestra nada si el código no existe todavía.
+function TarjetaCodigoOnu({ codigo, sedeId, productoId, onReingresado }) {
+  const qc = useQueryClient();
+  const [cod, setCod] = useState('');
+  const [condicion, setCondicion] = useState('');
+  const [motivo, setMotivo] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setCod(String(codigo || '').trim()), 400);
+    return () => clearTimeout(t);
+  }, [codigo]);
+  useEffect(() => { setCondicion(''); setMotivo(''); }, [cod]);
+
+  const estadoQ = useQuery({
+    queryKey: ['onu-estado-codigo', cod, sedeId],
+    enabled: cod.length >= 6 && Boolean(sedeId),
+    staleTime: 0,
+    queryFn: () => onusApi.estadoCodigo(cod, sedeId).then(r => r.data),
+  });
+  const reingresarM = useMutation({
+    mutationFn: () => onusApi.reingresar({ codigo: cod, sedeId, producto_id: productoId, condicion, motivo: motivo.trim() || undefined }),
+    onSuccess: () => {
+      toast.success(condicion === 'BUENA' ? 'ONU reingresada al almacén' : 'ONU reingresada como malograda');
+      ['admin-stock-sede', 'admin-stock-stats', 'onus-existentes', 'onus-panel-inline', 'malogrados', 'onu-estado-codigo']
+        .forEach(k => qc.invalidateQueries({ queryKey: [k] }));
+      onReingresado?.(codigo);
+    },
+    onError: e => {
+      toast.error(e.response?.data?.error || 'No se pudo reingresar la ONU');
+      estadoQ.refetch();
+    },
+  });
+
+  const d = estadoQ.data;
+  if (!cod || !d?.existe) return null;
+  const color = d.puedeReingresar ? 'var(--amber, #B7791F)' : 'var(--red)';
+  const bg = d.puedeReingresar ? 'var(--bg-3)' : 'var(--red-bg)';
+  const confirmar = () => {
+    const txt = `¿Reingresar ${d.onu.codigoPon} a tu almacén como ${condicion === 'BUENA' ? 'BUENA' : 'MALOGRADA'}?`;
+    if (window.confirm(txt)) reingresarM.mutate();
+  };
+  return (
+    <div style={{ flexBasis: '100%', margin: '2px 0 6px 28px', padding: '10px 12px', border: `1px solid ${color}`, borderRadius: 8, background: bg, fontSize: 12, color: 'var(--txt)' }}>
+      <div style={{ fontWeight: 600, color }}>Este PON-SN ya está registrado ({d.onu.producto?.nombre || 'ONU'}, sede {d.onu.sede?.nombre || '—'})</div>
+      <div style={{ marginTop: 4, color: 'var(--txt-2)' }}>{d.mensaje}</div>
+      {d.conexion && !d.conectadaEnOlt && (
+        <div style={{ marginTop: 4, color: 'var(--txt-3)' }}>Última vez vista en la OLT {d.conexion.oltNombre || '—'}, puerto {d.conexion.puerto}, ONU {d.conexion.onuId} (sin conexión).</div>
+      )}
+      {d.puedeReingresar && (
+        <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ color: 'var(--txt-2)' }}>¿Cómo llegó?</span>
+            {[['BUENA', 'Buena'], ['MALOGRADA', 'Malograda']].map(([v, t]) => (
+              <button key={v} type="button" onClick={() => setCondicion(v)} style={{ height: 30, padding: '0 14px', borderRadius: 8, fontSize: 12, cursor: 'pointer', border: condicion === v ? '1px solid var(--txt)' : '0.5px solid var(--border)', background: condicion === v ? 'var(--txt)' : 'var(--bg-2)', color: condicion === v ? 'var(--bg)' : 'var(--txt)', fontWeight: 600 }}>{t}</button>
+            ))}
+          </div>
+          <input value={motivo} maxLength={200} onChange={e => setMotivo(e.target.value)} placeholder="Motivo (opcional): recojo, cambio de equipo, baja del cliente…" style={{ height: 32, border: '0.5px solid var(--border)', borderRadius: 8, padding: '0 10px', background: 'var(--bg-2)', color: 'var(--txt)', fontSize: 12, outline: 'none' }} />
+          <div>
+            <button type="button" onClick={confirmar} disabled={!condicion || !productoId || reingresarM.isPending} style={{ height: 32, padding: '0 14px', borderRadius: 8, border: 'none', fontSize: 12, fontWeight: 600, cursor: (!condicion || !productoId) ? 'not-allowed' : 'pointer', background: condicion ? 'var(--txt)' : 'var(--bg-3)', color: condicion ? 'var(--bg)' : 'var(--txt-3)', opacity: reingresarM.isPending ? 0.6 : 1 }}>
+              Reingresar a mi almacén
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Sección aparte del modal: revisar un código aunque no queden "sin código" pendientes
+function ReingresoOnuSuelto({ sedeId, productoId }) {
+  const [abierto, setAbierto] = useState(false);
+  const [codigo, setCodigo] = useState('');
+  return (
+    <div style={{ marginTop: 16, paddingTop: 14, borderTop: '0.5px solid var(--border)' }}>
+      <button type="button" onClick={() => setAbierto(a => !a)} style={{ fontSize: 13, color: 'var(--txt-2)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+        {abierto ? '▾' : '▸'} ¿Llegó una ONU reciclada o recogida? Reingresarla por su PON-SN
+      </button>
+      {abierto && (
+        <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <input value={codigo} onChange={e => setCodigo(e.target.value.toUpperCase())} placeholder="PON-SN" style={{ flex: 1, height: 36, border: '0.5px solid var(--border)', borderRadius: 8, padding: '0 10px', background: 'var(--bg-2)', color: 'var(--txt)', fontSize: 13, fontFamily: 'var(--font-mono)', outline: 'none' }} />
+          <TarjetaCodigoOnu codigo={codigo} sedeId={sedeId} productoId={productoId} onReingresado={() => setCodigo('')} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function OnuEditRow({ onu, onSave, codigosExistentes = [] }) {
   const [editando, setEditando] = React.useState(false);
   const [valor,    setValor]    = React.useState(onu.codigo_pon || '');
@@ -668,7 +755,7 @@ export default function AdminAlmacenInventario() {
         setModal(null);
       } else {
         toast.error(
-          `${exitosos.length} registrada${exitosos.length !== 1 ? 's' : ''}, ${fallidos.length} con error (${fallidos[0].resultado.reason?.response?.data?.error || 'código repetido o inválido'}). Corrige y vuelve a intentar.`
+          `${exitosos.length} registrada${exitosos.length !== 1 ? 's' : ''}, ${fallidos.length} con error (${fallidos[0].resultado.reason?.response?.data?.error || 'código repetido o inválido'}). Si es una ONU reciclada, usa "Reingresar" en su tarjeta; si no, corrige y vuelve a intentar.`
         );
         // Solo dejar en el formulario los que fallaron — los que sí se
         // registraron no se vuelven a mandar en el siguiente intento.
@@ -1171,6 +1258,8 @@ export default function AdminAlmacenInventario() {
                                 {esDup && <span style={{ fontSize: 10, color: 'var(--red)', flexShrink: 0 }}>duplicado</span>}
                                 {(onuForm.codigos_pon?.length || 1) > 1 && <button onClick={() => setOnuForm({ ...onuForm, codigos_pon: (onuForm.codigos_pon || ['']).filter((_, i) => i !== idx) })} style={{ width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--txt-3)', flexShrink: 0 }}><X size={15} /></button>}
                                 <AvisoCodigoOnu valor={cod} productoId={onuForm.producto_id} compacto onUsar={s => setOnuForm(f => { const next = [...(f.codigos_pon || [''])]; next[idx] = s; return { ...f, codigos_pon: next }; })} />
+                                <TarjetaCodigoOnu codigo={cod} sedeId={sedeId} productoId={Number(onuForm.producto_id)}
+                                  onReingresado={c => setOnuForm(f => { const resto = (f.codigos_pon || ['']).filter(x => x !== c); return { ...f, codigos_pon: resto.length ? resto : [''] }; })} />
                               </div>
                               );
                             })}
@@ -1203,6 +1292,7 @@ export default function AdminAlmacenInventario() {
                       </div>
                     </div>
                   )}
+                  <ReingresoOnuSuelto sedeId={sedeId} productoId={Number(onuForm.producto_id)} />
                 </>
               )}
             </div>
