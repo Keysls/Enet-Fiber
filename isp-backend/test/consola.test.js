@@ -100,12 +100,63 @@ test('extraerPuertosOnu: C300, C600 y vport', () => {
   assert.deepStrictEqual(C.extraerPuertosOnu('nada'), []);
 });
 
+// Salida real de una ZTE C600 (TITAN): 'show mac'
+const TABLA_C600 = [
+  'Total mac address : 624',
+  '',
+  'Mac address      Vlan  Type      Port\t                  Vc                      ',
+  '-------------------------------------------------------------------------------',
+  'dc54.ad76.d454   100    Dynamic   vport-1/1/1.1:1                  ',
+  '80f7.a679.6189   100    Dynamic   vport-1/1/2.2:1                  ',
+  '64c6.1eb0.cf99   100    Dynamic   vport-1/1/3.7:1                  ',
+  '64c6.1eb0.cf9a\t100\tDynamic   vport-1/1/3.7:1                  ',
+  '80f7.a679.4a79   100    Dynamic   vport-1/1/2.20:1                  ',
+  '488f.5a84.3f48   100    Dynamic   xgei-1/11/1                      ',
+  'OLT-C600-BAGUAGRANDE#',
+].join('\r\n');
+
+test('C600 real: extraerMacs y extraerPuertosOnu sobre la tabla completa', () => {
+  const limpia = C.limpiarSalida(TABLA_C600);
+  assert.ok(limpia.includes('vport-1/1/3.7:1'));
+  const macs = C.extraerMacs(limpia);
+  assert.strictEqual(macs.length, 6);
+  assert.ok(macs.every(m => m.vlan === 100));
+  const puertos = C.extraerPuertosOnu(limpia);
+  assert.deepStrictEqual(C.extraerPuertosOnu('vport-1/3/2.7:1'), [{ slot: 3, pon: 2, onuId: 7 }]);
+  assert.ok(puertos.some(p => p.slot === 1 && p.pon === 2 && p.onuId === 20));
+  assert.ok(puertos.some(p => p.slot === 1 && p.pon === 3 && p.onuId === 7));
+  assert.strictEqual(puertos.length, 4); // xgei se ignora
+});
+
+test('filtrarMacsDeOnu: solo la ONU exacta', () => {
+  const r = C.filtrarMacsDeOnu(TABLA_C600, { slot: 1, pon: 3, onuId: 7 });
+  assert.deepStrictEqual(r.map(x => x.mac), ['64c61eb0cf99', '64c61eb0cf9a']);
+  assert.deepStrictEqual(r.map(x => x.vlan), [100, 100]);
+  const r2 = C.filtrarMacsDeOnu(TABLA_C600, { slot: 1, pon: 2, onuId: 2 });
+  assert.deepStrictEqual(r2.map(x => x.mac), ['80f7a6796189']); // no incluye 1/1/2.20
+  assert.deepStrictEqual(C.filtrarMacsDeOnu(TABLA_C600, { slot: 1, pon: 2, onuId: 1 }), []);
+  assert.deepStrictEqual(C.filtrarMacsDeOnu(TABLA_C600, { slot: 1, pon: 1, onuId: 3 }), []);
+  assert.deepStrictEqual(C.filtrarMacsDeOnu(TABLA_C600, { slot: 2, pon: 3, onuId: 7 }), []);
+  // formatos de puerto con gpon-onu / gpon_onu
+  const mixta = ['aaaa.bbbb.cccc 10 Dynamic gpon-onu_1/2/5:1', 'aaaa.bbbb.cccd 10 Dynamic gpon_onu-1/2/5:12', 'aaaa.bbbb.ccce 10 Dynamic gpon_onu-1/2/5:1'].join('\n');
+  assert.deepStrictEqual(C.filtrarMacsDeOnu(mixta, { slot: 2, pon: 5, onuId: 1 }).map(x => x.mac), ['aaaabbbbcccc', 'aaaabbbbccce']);
+  assert.deepStrictEqual(C.filtrarMacsDeOnu('', { slot: 2, pon: 5, onuId: 1 }), []);
+});
+
+test('C600 real: salidas sin MAC', () => {
+  assert.deepStrictEqual(C.extraerMacs('Total mac address : 0\r\nOLT-C600-BAGUAGRANDE#'), []);
+  const ipHost = ['Host ID:            1', 'IP addres:          0.0.0.0', 'MAC address:        0000.0000.0000', '', 'Host ID:            2', 'MAC address:        0000.0000.0000'].join('\n');
+  assert.deepStrictEqual(C.extraerMacs(ipHost), []);
+  assert.deepStrictEqual(C.extraerMacs('%Error 140303: Invalid input detected at \'^\' marker.'), []);
+});
+
 test('constructores de comandos', () => {
   assert.deepStrictEqual(C.buildComandoMacsOnu({ slot: 2, pon: 5, onuId: 12, modeloOlt: 'C300' }), ['show mac gpon onu gpon-onu_1/2/5:12']);
   assert.deepStrictEqual(C.buildComandoMacsOnu({ slot: 2, pon: 5, onuId: 12, modeloOlt: 'C320' }), ['show mac gpon onu gpon-onu_1/2/5:12']);
-  assert.deepStrictEqual(C.buildComandoMacsOnu({ slot: '1', pon: '16', onuId: '128', modeloOlt: 'C600' }), ['show mac gpon onu gpon_onu-1/1/16:128']);
+  assert.deepStrictEqual(C.buildComandoMacsOnu({ slot: '1', pon: '16', onuId: '128', modeloOlt: 'C600' }), ['show mac interface gpon_onu-1/1/16:128']);
+  assert.deepStrictEqual(C.buildComandoMacOnuPropia({ slot: 1, pon: 2, onuId: 1, modeloOlt: 'C600' }), ['show gpon remote-onu ip-host gpon_onu-1/1/2:1']);
   assert.deepStrictEqual(C.buildComandoMacOnuPropia({ slot: 2, pon: 5, onuId: 12, modeloOlt: 'C300' }), ['show gpon remote-onu wan-ip gpon-onu_1/2/5:12']);
-  assert.deepStrictEqual(C.buildComandoMacOnuPropia({ slot: 2, pon: 5, onuId: 12, modeloOlt: 'c620' }), ['show gpon remote-onu wan-ip gpon_onu-1/2/5:12']);
+  assert.deepStrictEqual(C.buildComandoMacOnuPropia({ slot: 2, pon: 5, onuId: 12, modeloOlt: 'c620' }), ['show gpon remote-onu ip-host gpon_onu-1/2/5:12']);
   assert.deepStrictEqual(C.buildComandoBuscarMac({ mac12: '0c3747a1b2c3', modeloOlt: 'C300' }), ['show mac 0c37.47a1.b2c3']);
   assert.deepStrictEqual(C.buildComandoBuscarMac({ mac12: '0c3747a1b2c3', modeloOlt: 'C600' }), ['show mac 0c37.47a1.b2c3']);
   for (const bad of [-1, 256, 1.5, 'a', null])

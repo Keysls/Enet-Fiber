@@ -7,9 +7,14 @@ const MAX_LINEAS    = 40;
 const MAX_LARGO_LIN = 300;
 
 // ── Comandos que se calibran con la OLT real (ZTE). Cambiar aquí si la versión de firmware usa otra sintaxis. ──
-const CMD_MACS_ONU      = 'show mac gpon onu';            // MACs de equipos detrás de la ONU
-const CMD_MAC_ONU_PROPIA = 'show gpon remote-onu wan-ip'; // datos remotos de la ONU (de ahí se intenta leer su MAC)
-const CMD_BUSCAR_MAC    = 'show mac';                     // tabla de MACs de la OLT
+// C600+ (TITAN): verificados con salida real. C300/C320: sin verificar aún.
+const CMD_MACS_ONU_C600       = 'show mac interface';           // MACs de equipos detrás de la ONU (C600+, verificado)
+const CMD_MACS_ONU_C300       = 'show mac gpon onu';            // (C300/C320, sin verificar)
+const CMD_MAC_ONU_PROPIA_C600 = 'show gpon remote-onu ip-host'; // bloques 'MAC address:' de la ONU (C600+, verificado)
+const CMD_MAC_ONU_PROPIA_C300 = 'show gpon remote-onu wan-ip';  // (C300/C320, sin verificar)
+const CMD_MACS_ONU       = CMD_MACS_ONU_C300;       // alias histórico (familia C300)
+const CMD_MAC_ONU_PROPIA = CMD_MAC_ONU_PROPIA_C300; // alias histórico (familia C300)
+const CMD_BUSCAR_MAC     = 'show mac';              // tabla de MACs de la OLT; 'show mac <mac>' busca una
 
 // ── dividirComandos: texto → { lineas } | { error } ──
 const dividirComandos = (texto) => {
@@ -112,12 +117,23 @@ const puertoOnu = ({ slot, pon, onuId, modeloOlt }) => {
   return esC600Plus(modeloOlt) ? `gpon_onu-1/${s}/${p}:${id}` : `gpon-onu_1/${s}/${p}:${id}`;
 };
 
-const buildComandoMacsOnu      = (params) => [`${CMD_MACS_ONU} ${puertoOnu(params)}`];
-const buildComandoMacOnuPropia = (params) => [`${CMD_MAC_ONU_PROPIA} ${puertoOnu(params)}`];
+const buildComandoMacsOnu      = (params) => [`${esC600Plus(params.modeloOlt) ? CMD_MACS_ONU_C600 : CMD_MACS_ONU_C300} ${puertoOnu(params)}`];
+const buildComandoMacOnuPropia = (params) => [`${esC600Plus(params.modeloOlt) ? CMD_MAC_ONU_PROPIA_C600 : CMD_MAC_ONU_PROPIA_C300} ${puertoOnu(params)}`];
+
+// Líneas de la tabla 'show mac' cuyo puerto es exactamente esa ONU (vport-1/S/P.ID:n, gpon-onu_1/S/P:ID, gpon_onu-1/S/P:ID).
+// Los límites evitan que la ONU 1 coincida con 10/11/12 o que slot/pon coincidan parcialmente.
+const filtrarLineasDeOnu = (salida, { slot, pon, onuId }) => {
+  const s = valida(slot), p = valida(pon), id = valida(onuId);
+  const re = new RegExp(`(?:vport-\\d+/${s}/${p}\\.${id}:\\d+|gpon[-_]onu[-_]\\d+/${s}/${p}:${id})(?!\\d)`, 'i');
+  return String(salida ?? '').split(/\r?\n/).filter(l => re.test(l));
+};
+const filtrarMacsDeOnu = (salida, params) => extraerMacs(filtrarLineasDeOnu(salida, params).join('\n'));
 const buildComandoBuscarMac    = ({ mac12 }) => [`${CMD_BUSCAR_MAC} ${macZte(mac12)}`];
 
 module.exports = {
   MAX_LINEAS, MAX_LARGO_LIN, CMD_MACS_ONU, CMD_MAC_ONU_PROPIA, CMD_BUSCAR_MAC,
+  CMD_MACS_ONU_C600, CMD_MACS_ONU_C300, CMD_MAC_ONU_PROPIA_C600, CMD_MAC_ONU_PROPIA_C300,
+  filtrarLineasDeOnu, filtrarMacsDeOnu,
   dividirComandos, comandosPeligrosos, limpiarSalida,
   normalizarMac, macZte, macLegible, extraerMacs, extraerPuertosOnu,
   buildComandoMacsOnu, buildComandoMacOnuPropia, buildComandoBuscarMac,

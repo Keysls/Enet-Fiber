@@ -7,6 +7,7 @@ const { runComandos } = require('./ssh.service');
 const OC              = require('./olt.compartidas');
 const G               = require('./onu-gestion.logica');
 const L               = require('./consola.logica');
+const { esC600Plus }  = require('./zte.commands');
 
 const TIMEOUT_CONSOLA_MS = 60 * 1000;  // inactividad
 const TIMEOUT_MACS_MS    = 30 * 1000;
@@ -123,8 +124,21 @@ const macsOnu = async (req, res, next) => {
       crudoOnu = `No se pudo leer: ${G.mensajeErrorConexion(err)}`;
     }
 
-    const limpioClientes = L.limpiarSalida(crudoClientes);
-    const macsClientes = L.extraerMacs(limpioClientes).map(m => ({ mac: m.mac, macLegible: L.macLegible(m.mac), vlan: m.vlan }));
+    let limpioClientes = L.limpiarSalida(crudoClientes);
+    let listaMacs = L.extraerMacs(limpioClientes);
+    // C600+: si 'show mac interface' no trae MACs (o da error), se lee la tabla completa y se filtra por esta ONU
+    if (esC600Plus(params.modeloOlt) && listaMacs.length === 0) {
+      try {
+        const tabla = L.limpiarSalida(await ejecutar(olt, [L.CMD_BUSCAR_MAC], TIMEOUT_MACS_MS));
+        const lineas = L.filtrarLineasDeOnu(tabla, params);
+        listaMacs = L.filtrarMacsDeOnu(tabla, params);
+        const cabecera = tabla.split('\n').filter(l => /^\s*Mac address\b/i.test(l) || /^-{10,}\s*$/.test(l.trim()));
+        limpioClientes = [...cabecera, ...lineas].join('\n');
+      } catch (err) {
+        console.error(`[olt-macs] ${olt.nombre} ${puerto}:${onuId} (tabla completa) — ${err.code || ''} ${err.message}`);
+      }
+    }
+    const macsClientes = listaMacs.map(m => ({ mac: m.mac, macLegible: L.macLegible(m.mac), vlan: m.vlan }));
     res.json({
       macOnu: { registrada, olt: macOlt },
       macsClientes,
