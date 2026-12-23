@@ -299,6 +299,8 @@ export const tiposOrdenApi = {
 export const logsApi = {
   listar: (params) => api.get('/logs', { params }),
   stats:  ()       => api.get('/logs/stats'),
+  opciones: ()     => api.get('/logs/opciones'),
+  exportar: (params) => api.get('/logs/exportar', { params, responseType: 'blob' }),
 };
 
 

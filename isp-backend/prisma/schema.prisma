@@ -788,6 +788,10 @@ model LogActividad {
   createdAt  DateTime @default(now())
   usuario    Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
 
+  @@index([createdAt], map: "log_actividad_createdAt_idx")
+  @@index([usuarioId], map: "log_actividad_usuarioId_idx")
+  @@index([registroId], map: "log_actividad_registroId_idx")
+  @@index([accion], map: "log_actividad_accion_idx")
   @@map("log_actividad")
 }
 
