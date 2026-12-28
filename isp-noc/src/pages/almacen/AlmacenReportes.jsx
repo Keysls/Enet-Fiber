@@ -9,6 +9,7 @@ import {
 import * as XLSX from 'xlsx';
 import { stockApi } from '../../services/api';
 import { useSedeSeleccionada } from './hooks';
+import OpcionesSedes from '../../components/OpcionesSedes';
 
 const CSS = `
   .rep-stats       { flex-wrap: nowrap; }
@@ -496,7 +497,7 @@ function ModalExport({ open, onClose, movimientos, sedes, loading }) {
               <div style={{ position: 'relative' }}>
                 <select style={selectStyle} value={sedeFiltro} onChange={e => setSedeFiltro(e.target.value)}>
                   <option value="">Todas las sedes</option>
-                  {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                  <OpcionesSedes sedes={sedes} />
                 </select>
                 <Chevron />
               </div>
@@ -727,7 +728,7 @@ export default function AlmacenReportes() {
         <div style={{ position: 'relative', minWidth: 160 }}>
           <select value={sedeId} onChange={e => setSedeId(e.target.value)} style={selectStyle}>
             <option value="">Todas las sedes</option>
-            {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre} - {s.ciudad}</option>)}
+            <OpcionesSedes sedes={sedes} etiqueta={s => `${s.nombre} - ${s.ciudad}`} />
           </select>
           <ChevronDown size={13} color="#94a3b8" style={{ position: 'absolute', right: 9, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
         </div>

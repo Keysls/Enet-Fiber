@@ -8,8 +8,9 @@ import {
 } from 'lucide-react';
 import DrawerSiscadre from '../components/ui/DrawerSiscadre';
 import toast from 'react-hot-toast';
-import { sedesApi, oltApi, equiposCabeceraApi }            from '../services/api';
+import { sedesApi, sectoresApi, oltApi, equiposCabeceraApi }            from '../services/api';
 import { Card, Btn, Modal, Input, Select, Spinner, Empty } from '../components/ui';
+import { useAuthStore } from '../store/auth.store';
 
 // ─────────────────────────────────────────────────────────────
 // MODALES SEDE
@@ -154,12 +155,28 @@ function ModalEditarSede({ open, onClose, sede, sedes = [] }) {
     onError:   e  => toast.error(e.response?.data?.error || 'Error'),
   });
 
+  const esSuper = useAuthStore(s => s.usuario?.rol === 'SUPERADMIN');
+  const { data: sectores = [] } = useQuery({
+    queryKey: ['sectores'], queryFn: () => sectoresApi.listar().then(r => r.data), enabled: open && esSuper,
+  });
+  const cambiarSector = useMutation({
+    mutationFn: (sectorId) => sectoresApi.asignarSedeSector(sede.id, sectorId || null),
+    onSuccess: () => { toast.success('Sector actualizado'); qc.invalidateQueries(['sedes']); qc.invalidateQueries(['sectores']); },
+    onError:   e  => toast.error(e.response?.data?.error || 'Error'),
+  });
+
   if (!sede) return null;
   return (
     <Modal open={open} onClose={onClose} title="Editar sede" width={400}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <Input label="Nombre de la sede" value={form.nombre} onChange={e => set('nombre', e.target.value)} />
         <Input label="Ciudad"            value={form.ciudad} onChange={e => set('ciudad', e.target.value)} />
+        {esSuper && (
+          <Select label="Sector" value={sede.sector?.id || ''} onChange={e => cambiarSector.mutate(e.target.value)} disabled={cambiarSector.isPending}>
+            <option value="">Sin sector</option>
+            {sectores.map(sc => <option key={sc.id} value={sc.id}>{sc.nombre}</option>)}
+          </Select>
+        )}
 
         {/* Toggle: Puede enviar stock */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-3)' }}>
@@ -949,6 +966,50 @@ function SedeRow({ sede, sedes = [], onEditar, onSiscadre }) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// SECTORES — solo SUPERADMIN: nombre y orden de cada sector
+// ─────────────────────────────────────────────────────────────
+
+function FilaSector({ sector }) {
+  const qc = useQueryClient();
+  const [nombre, setNombre] = useState(sector.nombre);
+  const [orden, setOrden]   = useState(String(sector.orden));
+  const cambio = nombre.trim() !== sector.nombre || Number(orden) !== sector.orden;
+  const mut = useMutation({
+    mutationFn: () => sectoresApi.actualizar(sector.id, { nombre: nombre.trim(), orden: Number(orden) }),
+    onSuccess: () => { toast.success('Sector actualizado'); qc.invalidateQueries(['sectores']); qc.invalidateQueries(['sedes']); },
+    onError:   e  => toast.error(e.response?.data?.error || 'Error'),
+  });
+  return (
+    <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap', padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
+      <div style={{ flex: '1 1 180px', minWidth: 140 }}>
+        <Input label="Sector" value={nombre} onChange={e => setNombre(e.target.value)} />
+      </div>
+      <div style={{ width: 80 }}>
+        <Input label="Orden" type="number" value={orden} onChange={e => setOrden(e.target.value)} />
+      </div>
+      <Btn variant="primary" size="sm" disabled={!cambio || !nombre.trim() || orden === ''} onClick={() => mut.mutate()} loading={mut.isPending}>Guardar</Btn>
+      <div style={{ flexBasis: '100%', fontSize: 11, color: 'var(--txt-3)' }}>
+        {(sector.sedes || []).length ? (sector.sedes || []).map(s => s.nombre).join(', ') : 'Sin sedes asignadas'}
+      </div>
+    </div>
+  );
+}
+
+function SectoresPanel() {
+  const { data: sectores = [], isLoading } = useQuery({ queryKey: ['sectores'], queryFn: () => sectoresApi.listar().then(r => r.data) });
+  return (
+    <Card style={{ marginBottom: 20, padding: 0, overflow: 'hidden' }}>
+      <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--txt)' }}>Sectores</div>
+        <div style={{ fontSize: 11, color: 'var(--txt-3)', marginTop: 2 }}>El orden define cómo se listan las sedes. Para mover una sede de sector, edítala.</div>
+      </div>
+      {isLoading ? <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}><Spinner size={20}/></div>
+        : sectores.map(sc => <FilaSector key={`${sc.id}-${sc.nombre}-${sc.orden}`} sector={sc} />)}
+    </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
 // PÁGINA PRINCIPAL
 // ─────────────────────────────────────────────────────────────
 
@@ -956,6 +1017,7 @@ export default function SedesPage() {
   const [showCrear,  setShowCrear]  = useState(false);
   const [sedeEditar, setSedeEditar] = useState(null);
   const [siscadre, setSiscadre]     = useState(null);
+  const esSuper = useAuthStore(s => s.usuario?.rol === 'SUPERADMIN');
 
   const { data: sedes, isLoading } = useQuery({
     queryKey: ['sedes'],
@@ -981,6 +1043,8 @@ export default function SedesPage() {
           Nueva sede
         </Btn>
       </div>
+
+      {esSuper && <SectoresPanel />}
 
       {isLoading ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: 60 }}><Spinner size={28}/></div>

@@ -13,6 +13,7 @@ const {
 } = require('../utils/tipoOrden');
 const { sedesQueAtiende, filtroSedes, puedeAtender, tecnicoPuedeAtender, tecnicoTrabajaEn, sedesPoolTecnico } = require('../utils/sedeApoyo');
 const { esGerente } = require('../utils/alcance');
+const { sedesVisibles, filtroSedePedida, denegarSede } = require('../utils/sectores');
 const { normalizarIp, buscarUsosIp } = require('../utils/ipWan');
 const { codigosPorNumeroPapel } = require('../utils/numeroPapel');
 
@@ -222,7 +223,7 @@ const listar = async (req, res, next) => {
       where = {
         tipoOrden: { in: tiposNoc },
         ...(estado    && { estado }),
-        ...(sedeId    && { sedeId }),
+        ...filtroSedePedida(await sedesVisibles(req), sedeId), // NOC con sectores: solo sus sedes
         ...(tecnicoId && { tecnicoId }),
         ...(search    && filtroBusqueda(search)),
       };
@@ -377,6 +378,7 @@ const obtener = async (req, res, next) => {
       },
     });
     if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (await denegarSede(req, res, orden.sedeId, 'No tienes acceso a esta orden')) return;
 
     // ADMIN solo puede ver órdenes de su sede o de la que apoya
     if (['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) && !(await puedeAtender(req.usuario.sedeId, orden.sedeId)))
@@ -826,6 +828,7 @@ const ponerWan = async (req, res, next) => {
 
     const orden = await prisma.ordenServicio.findUnique({ where: { id: req.params.id } });
     if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (await denegarSede(req, res, orden.sedeId, 'No tienes acceso a esta orden')) return;
 
     // IP repetida: avisa sin bloquear (se guarda si el NOC confirma)
     let ipRepetidaConfirmada = null;
@@ -904,6 +907,7 @@ const nocCompletar = async (req, res, next) => {
 
     const orden = await prisma.ordenServicio.findUnique({ where: { id: req.params.id } });
     if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (await denegarSede(req, res, orden.sedeId, 'No tienes acceso a esta orden')) return;
 
     if (!TIPOS_NOC_COMPLETA.includes(orden.tipoOrden) && !TIPOS_NOC_OPCIONAL.includes(orden.tipoOrden))
     return res.status(422).json({ error: 'Este tipo no se completa desde el NOC' });
@@ -1051,7 +1055,7 @@ const stats = async (req, res, next) => {
     if (esRolNoc(rol)) {
       filtro = {
         tipoOrden: { in: [...TIPOS_INTERNET, ...TIPOS_DUO] },
-        ...(sedeId && { sedeId }),
+        ...filtroSedePedida(await sedesVisibles(req), sedeId), // NOC con sectores: solo sus sedes
       };
     } else if (rol === 'ADMIN' || rol === 'SECRETARIA' || rol === 'SUPERVISOR') {
       filtro = { sedeId: await filtroSedes(miSede) };
@@ -1131,6 +1135,7 @@ const actualizarDatos = async (req, res, next) => {
 
     const orden = await prisma.ordenServicio.findUnique({ where: { id: req.params.id } });
     if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (await denegarSede(req, res, orden.sedeId, 'No tienes acceso a esta orden')) return;
 
     if (['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) && !(await puedeAtender(req.usuario.sedeId, orden.sedeId)))
       return res.status(403).json({ error: 'No tienes acceso a esta orden' });
@@ -1173,7 +1178,7 @@ const historialWan = async (req, res, next) => {
     const ordenes = await prisma.ordenServicio.findMany({
       where: {
         ...(nocUsuarioId && { nocUsuarioId }),
-        ...(sedeId       && { sedeId }),
+        ...filtroSedePedida(await sedesVisibles(req), sedeId), // NOC con sectores: solo sus sedes
         ipWan: { not: null },
       },
       select: {
@@ -1296,7 +1301,7 @@ const reportes = async (req, res, next) => {
 const notificaciones = async (req, res, next) => {
   try {
     const { sedeId } = req.query;
-    const filtroSede = sedeId ? { sedeId } : {};
+    const filtroSede = filtroSedePedida(await sedesVisibles(req), sedeId); // NOC con sectores: solo sus sedes
 
     // 1. ONUs con error de autorización en OLT
     const onusError = await prisma.configOnu.findMany({
@@ -1431,7 +1436,7 @@ const exportarCsv = async (req, res, next) => {
       where = {
         tipoOrden: { in: tiposNoc },
         ...(estado    && { estado }),
-        ...(sedeId    && { sedeId }),
+        ...filtroSedePedida(await sedesVisibles(req), sedeId), // NOC con sectores: solo sus sedes
         ...(tecnicoId && { tecnicoId }),
         ...(search    && filtroBusqueda(search)),
       };

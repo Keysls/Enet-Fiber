@@ -1,4 +1,5 @@
 const prisma = require('../utils/prisma');
+const { sedesVisibles, denegarSede } = require('../utils/sectores');
 const { tecnicoTrabajaEn } = require('../utils/sedeApoyo');
 const { elegirSedeConsumo } = require('../utils/inventarioSedes');
 
@@ -40,6 +41,9 @@ const listar = async (req, res, next) => {
       where.tecnicos = { some: { tecnicoId: tecnico.id } };
     }
     // SUPERADMIN y OPERADOR_NOC: sin filtro adicional, ven todas las sedes
+    // (el NOC con sectores asignados: solo las de las sedes de sus sectores)
+    const visibles = await sedesVisibles(req);
+    if (visibles) where.sedeId = { in: visibles };
 
     const trabajos = await prisma.trabajoPlantaExterna.findMany({
       where,
@@ -79,6 +83,7 @@ const obtener = async (req, res, next) => {
     });
 
     if (!trabajo) return res.status(404).json({ error: 'Trabajo no encontrado' });
+    if (await denegarSede(req, res, trabajo.sedeId, 'No tienes acceso a este trabajo')) return; // NOC con sectores
 
     if (['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) && trabajo.sedeId !== req.usuario.sedeId)
       return res.status(403).json({ error: 'No tienes acceso a este trabajo' });

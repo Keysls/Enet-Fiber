@@ -1,4 +1,12 @@
 const prisma = require('../utils/prisma');
+const { sedesVisibles } = require('../utils/sectores');
+
+// NOC con sectores asignados: solo notificaciones de las sedes de sus sectores, más las generales
+// (sin sede) que no son de OLT. Sin restricción: {}.
+const restriccionSectores = (visibles) => (visibles ? { OR: [
+  { sedeId: { in: visibles } },
+  { sedeId: null, tipo: { not: 'OLT_ALERTA' } },
+] } : {});
 
 // ── GET /api/notificaciones ───────────────────────────────────
 // Lista las notificaciones NO LEÍDAS. Acepta ?sedeId para filtrar.
@@ -20,6 +28,7 @@ const listar = async (req, res, next) => {
 
     const items = await prisma.notificacion.findMany({
       where: {
+        ...restriccionSectores(await sedesVisibles(req)),
         leida: false,
         ...(sedeId      && { sedeId }),
         ...(esNoc       && { tipo: { notIn: tiposExcluidosNoc } }),
@@ -44,6 +53,9 @@ const marcarLeida = async (req, res, next) => {
   try {
     const notif = await prisma.notificacion.findUnique({ where: { id: req.params.id } });
     if (!notif) return res.status(404).json({ error: 'Notificación no encontrada' });
+    const visibles = await sedesVisibles(req);
+    if (visibles && !(notif.sedeId ? visibles.includes(notif.sedeId) : notif.tipo !== 'OLT_ALERTA'))
+      return res.status(403).json({ error: 'No tienes acceso a esta notificación' });
 
     if (notif.leida) return res.json(notif); // ya estaba leída, idempotente
 
@@ -68,6 +80,7 @@ const marcarTodasLeidas = async (req, res, next) => {
 
     const resultado = await prisma.notificacion.updateMany({
       where: {
+        ...restriccionSectores(await sedesVisibles(req)),
         leida: false,
         ...(sedeId && { sedeId }),
       },

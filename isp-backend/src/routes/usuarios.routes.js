@@ -2,6 +2,7 @@ const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const prisma = require('../utils/prisma');
 const { authMiddleware, requireRol } = require('../middleware/auth.middleware');
+const { validarSectorIds, SELECT_SECTORES, aplanarSectores } = require('../utils/sectores');
 
 router.use(authMiddleware);
 
@@ -67,11 +68,12 @@ router.get('/', requireRol('SUPERADMIN', 'ADMIN'), async (req, res, next) => {
         rol: true, telefono: true, activo: true, createdAt: true,
         totpActivo: true,
         sede: { select: { id: true, nombre: true, ciudad: true } },
+        sectores: SELECT_SECTORES,
       },
       orderBy: { nombre: 'asc' },
     });
 
-    res.json(usuarios);
+    res.json(usuarios.map(aplanarSectores));
   } catch (err) { next(err); }
 });
 
@@ -81,7 +83,7 @@ router.get('/', requireRol('SUPERADMIN', 'ADMIN'), async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────
 router.post('/', requireRol('SUPERADMIN'), async (req, res, next) => {
   try {
-    const { nombre, apellido, email, password, telefono, rol, sedeId } = req.body;
+    const { nombre, apellido, email, password, telefono, rol, sedeId, sectorIds } = req.body;
 
     if (!nombre || !apellido || !email || !password || !rol)
       return res.status(400).json({ error: 'Faltan campos requeridos' });
@@ -110,8 +112,16 @@ router.post('/', requireRol('SUPERADMIN'), async (req, res, next) => {
         return res.status(404).json({ error: 'Sede no encontrada o inactiva' });
     }
 
+    // Sectores: solo aplican a un OPERADOR_NOC (en otro rol se ignoran)
+    let sectoresNuevos = [];
+    if (rol === 'OPERADOR_NOC' && sectorIds !== undefined) {
+      const v = await validarSectorIds(sectorIds);
+      if (v.error) return res.status(400).json({ error: v.error });
+      sectoresNuevos = v.ids;
+    }
+
     const hash    = await bcrypt.hash(password, 12);
-    const usuario = await prisma.usuario.create({
+    const usuario = aplanarSectores(await prisma.usuario.create({
       data: {
         nombre:   nombre.trim(),
         apellido: apellido.trim(),
@@ -120,13 +130,15 @@ router.post('/', requireRol('SUPERADMIN'), async (req, res, next) => {
         telefono,
         rol,
         sedeId: sedeId || null,
+        ...(sectoresNuevos.length && { sectores: { create: sectoresNuevos.map(sectorId => ({ sectorId })) } }),
       },
       select: {
         id: true, nombre: true, apellido: true, email: true,
         rol: true, telefono: true, activo: true, createdAt: true,
         sede: { select: { id: true, nombre: true, ciudad: true } },
+        sectores: SELECT_SECTORES,
       },
-    });
+    }));
 
     await prisma.logActividad.create({
       data: {
@@ -134,7 +146,7 @@ router.post('/', requireRol('SUPERADMIN'), async (req, res, next) => {
         accion:     'CREAR_USUARIO',
         tabla:      'usuarios',
         registroId: usuario.id,
-        detalles:   { rol, sedeId, email },
+        detalles:   { rol, sedeId, email, ...(sectoresNuevos.length && { sectorIds: sectoresNuevos }) },
         ip:         req.ip,
       },
     });
@@ -323,7 +335,7 @@ router.patch('/:id/password', async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────
 router.patch('/:id', requireRol('SUPERADMIN', 'ADMIN'), async (req, res, next) => {
   try {
-    const { nombre, apellido, telefono, sedeId, activo, dni } = req.body;
+    const { nombre, apellido, telefono, sedeId, activo, dni, sectorIds } = req.body;
 
     // ADMIN solo puede editar usuarios de su propia sede
     if (req.usuario.rol === 'ADMIN') {
@@ -342,7 +354,18 @@ router.patch('/:id', requireRol('SUPERADMIN', 'ADMIN'), async (req, res, next) =
     if (objetivo?.rol === 'TECNICO' && (sedeId || null) !== (objetivo.sedeId || null))
       return res.status(400).json({ error: 'La sede de un técnico se cambia en Técnicos → Cambiar de sede (así se lleva su material)' });
 
-    const usuario = await prisma.usuario.update({
+    // Sectores: solo los fija un SUPERADMIN y solo en un OPERADOR_NOC (en otro caso se ignoran)
+    let sectoresNuevos = null;
+    if (sectorIds !== undefined && req.usuario.rol === 'SUPERADMIN') {
+      const dest = await prisma.usuario.findUnique({ where: { id: req.params.id }, select: { rol: true } });
+      if (dest?.rol === 'OPERADOR_NOC') {
+        const v = await validarSectorIds(sectorIds);
+        if (v.error) return res.status(400).json({ error: v.error });
+        sectoresNuevos = v.ids;
+      }
+    }
+
+    const actualizar = (db) => db.usuario.update({
       where: { id: req.params.id },
       data: {
         ...(nombre   && { nombre }),
@@ -355,10 +378,26 @@ router.patch('/:id', requireRol('SUPERADMIN', 'ADMIN'), async (req, res, next) =
         id: true, nombre: true, apellido: true, email: true,
         rol: true, telefono: true, activo: true,
         sede: { select: { id: true, nombre: true } },
+        sectores: SELECT_SECTORES,
       },
     });
 
-    res.json(usuario);
+    // Reemplaza el conjunto de sectores en una transacción
+    const usuario = sectoresNuevos
+      ? await prisma.$transaction(async (tx) => {
+        await tx.usuarioSector.deleteMany({ where: { usuarioId: req.params.id } });
+        if (sectoresNuevos.length) await tx.usuarioSector.createMany({ data: sectoresNuevos.map(sectorId => ({ usuarioId: req.params.id, sectorId })) });
+        return actualizar(tx);
+      })
+      : await actualizar(prisma);
+
+    if (sectoresNuevos) {
+      await prisma.logActividad.create({
+        data: { usuarioId: req.usuario.id, accion: 'ASIGNAR_SECTORES_USUARIO', tabla: 'usuarios', registroId: req.params.id, detalles: { sectorIds: sectoresNuevos }, ip: req.ip },
+      });
+    }
+
+    res.json(aplanarSectores(usuario));
   } catch (err) { next(err); }
 });
 

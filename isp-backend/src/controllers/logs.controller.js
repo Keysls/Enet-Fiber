@@ -1,6 +1,7 @@
 const { Prisma } = require('@prisma/client');
 const prisma = require('../utils/prisma');
 const { inicioDiaPeru, finDiaPeru, hoyPeru } = require('../utils/fechaPeru');
+const { sedesVisibles } = require('../utils/sectores');
 const { normalizarQ, patronContiene, parsearAcciones, celdaCsv, fechaPeruTexto } = require('../utils/logsBusqueda');
 
 const EXPORT_MAX = 5000;
@@ -10,7 +11,7 @@ const ts = (d) => Prisma.sql`(${d.toISOString()}::timestamptz AT TIME ZONE 'UTC'
 
 // Arma el WHERE (SQL parametrizado, nada del usuario se concatena) con todos los filtros.
 // Alias: l = log_actividad, u = usuarios (LEFT JOIN).
-const construirWhere = (req) => {
+const construirWhere = async (req) => {
   const { accion, usuarioId, sedeId, desde, hasta, ip, tabla } = req.query;
   const q = normalizarQ(req.query.q);
   const c = [];
@@ -30,8 +31,20 @@ const construirWhere = (req) => {
     if (d && !isNaN(d)) c.push(Prisma.sql`l."createdAt" <= ${ts(d)}`);
   }
 
-  // Scope por sede: SUPERADMIN ve todo, OPERADOR_NOC ve su sede
-  if (req.usuario.rol === 'OPERADOR_NOC' && req.usuario.sedeId) {
+  // Scope por sede: SUPERADMIN ve todo.
+  // NOC con sectores asignados: logs de usuarios de las sedes de sus sectores o de órdenes de esas sedes.
+  // NOC sin sectores: ve su sede (si tiene).
+  const visibles = await sedesVisibles(req);
+  if (visibles) {
+    if (!visibles.length) c.push(Prisma.sql`FALSE`);
+    else c.push(Prisma.sql`(
+      u."sedeId" IN (${Prisma.join(visibles)})
+      OR (l.tabla = 'ordenes_servicio' AND l."registroId" IN (
+        SELECT o2.id FROM ordenes_servicio o2 WHERE o2."sedeId" IN (${Prisma.join(visibles)})
+      ))
+    )`);
+    if (sedeId && visibles.includes(String(sedeId))) c.push(Prisma.sql`u."sedeId" = ${String(sedeId)}`);
+  } else if (req.usuario.rol === 'OPERADOR_NOC' && req.usuario.sedeId) {
     c.push(Prisma.sql`u."sedeId" = ${req.usuario.sedeId}`);
   } else if (sedeId) {
     c.push(Prisma.sql`u."sedeId" = ${String(sedeId)}`);
@@ -126,7 +139,7 @@ const listarLogs = async (req, res, next) => {
     const page = Math.max(Number(req.query.page) || 1, 1);
     const skip = (page - 1) * take;
 
-    const { ids, total } = await buscarIds(construirWhere(req), take, skip);
+    const { ids, total } = await buscarIds(await construirWhere(req), take, skip);
     const data = await cargarLogs(ids);
 
     res.json({
@@ -142,8 +155,10 @@ const listarLogs = async (req, res, next) => {
 // GET /api/logs/opciones — acciones (con conteo) y usuarios que tienen logs, para los filtros
 const opcionesLogs = async (req, res, next) => {
   try {
-    const sedeNoc = req.usuario.rol === 'OPERADOR_NOC' && req.usuario.sedeId ? req.usuario.sedeId : null;
-    const whereLog = sedeNoc ? { usuario: { sedeId: sedeNoc } } : {};
+    const visibles = await sedesVisibles(req);
+    const sedeNoc = !visibles && req.usuario.rol === 'OPERADOR_NOC' && req.usuario.sedeId ? req.usuario.sedeId : null;
+    // NOC con sectores: opciones de los usuarios de sus sedes (la lista de logs además incluye los de sus órdenes)
+    const whereLog = visibles ? { usuario: { sedeId: { in: visibles } } } : (sedeNoc ? { usuario: { sedeId: sedeNoc } } : {});
 
     const [grupos, usuarios] = await Promise.all([
       prisma.logActividad.groupBy({
@@ -152,7 +167,7 @@ const opcionesLogs = async (req, res, next) => {
         _count: { accion: true },
       }),
       prisma.usuario.findMany({
-        where: { LogActividad: { some: {} }, ...(sedeNoc ? { sedeId: sedeNoc } : {}) },
+        where: { LogActividad: { some: {} }, ...(sedeNoc ? { sedeId: sedeNoc } : {}), ...(visibles ? { sedeId: { in: visibles } } : {}) },
         select: { id: true, nombre: true, apellido: true, email: true, rol: true },
         orderBy: [{ nombre: 'asc' }, { apellido: 'asc' }],
       }),
@@ -169,7 +184,7 @@ const opcionesLogs = async (req, res, next) => {
 // GET /api/logs/exportar — CSV con los mismos filtros (máx. 5000 filas)
 const exportarLogs = async (req, res, next) => {
   try {
-    const { ids } = await buscarIds(construirWhere(req), EXPORT_MAX, 0);
+    const { ids } = await buscarIds(await construirWhere(req), EXPORT_MAX, 0);
     const logs = await cargarLogs(ids);
 
     const cab = ['Fecha (Perú)', 'Usuario', 'Email', 'Rol', 'Acción', 'Tabla', 'Registro',

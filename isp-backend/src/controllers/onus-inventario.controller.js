@@ -2,6 +2,7 @@ const prisma = require('../utils/prisma');
 const { anotarMovimiento } = require('../utils/onuMovimientos');
 const { validarCodigoOnu, buscarOnuPorCodigo, errorCodigo, obtenerReglas, candidatosBusqueda } = require('../utils/codigoOnu');
 const { clasificarOnu } = require('../utils/onuSituacion');
+const { denegarSede } = require('../utils/sectores');
 
 const getSedeId = (req) => {
   if (req.usuario?.rol === 'ADMIN') return req.usuario.sedeId;
@@ -39,6 +40,7 @@ const listar = async (req, res, next) => {
     const incluirSinCodigo = req.query.incluir_sin_codigo === 'true' || req.query.incluirSinCodigo === 'true';
 
     if (!sedeId) return res.status(400).json({ error: 'Debe indicar una sede' });
+    if (await denegarSede(req, res, sedeId, 'No tienes acceso a esta sede')) return; // NOC con sectores
 
     const onus = await prisma.onu.findMany({
       where: {

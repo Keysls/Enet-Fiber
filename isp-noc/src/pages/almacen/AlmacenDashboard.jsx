@@ -7,6 +7,7 @@ import {
 } from 'recharts';
 import { stockApi } from '../../services/api';
 import { useSedeSeleccionada } from './hooks';
+import OpcionesSedes from '../../components/OpcionesSedes';
 
 const CSS = `
   .dash-header { flex-direction: row; align-items: center; }
@@ -88,7 +89,7 @@ function SedeSelect({ sedes, sedeId, setSedeId }) {
     <select value={sedeId} onChange={e => setSedeId(e.target.value)}
       style={{ ...inputStyle, width: 'auto', minWidth: 180 }}>
       <option value="">Seleccionar sede...</option>
-      {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre} - {s.ciudad}</option>)}
+      <OpcionesSedes sedes={sedes} etiqueta={s => `${s.nombre} - ${s.ciudad}`} />
     </select>
   );
 }

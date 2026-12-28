@@ -8,6 +8,7 @@ const L       = require('./monitoreo.logica');
 const C       = require('./monitoreo.caidas');
 const OC      = require('./olt.compartidas');
 const WA      = require('../../utils/whatsapp');
+const { sedesVisibles, puedeVer } = require('../../utils/sectores');
 const snmp    = require('./snmp.service');
 const { fechaDelPanel, inicioDiaPeru, finDiaPeru } = require('../../utils/fechaPeru');
 
@@ -23,15 +24,18 @@ const nombreUsuario = (u) => [u.nombre, u.apellido].filter(Boolean).join(' ') ||
 const cargarOlt = async (req, res) => {
   const { rol, sedeId } = req.usuario;
   const olt = await prisma.olt.findUnique({ where: { id: req.params.id }, include: { modelo: true, sede: { select: { id: true, nombre: true } } } });
-  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId)) { res.status(404).json({ error: 'OLT no encontrada' }); return null; }
+  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId) || !puedeVer(await sedesVisibles(req), olt.sedeId)) { res.status(404).json({ error: 'OLT no encontrada' }); return null; }
   return OC.canonicaDe(olt);
 };
 
-// Filtro de OLTs permitidas (ADMIN: las de su sede y todas las hermanas de la misma OLT física, porque
-// los datos viven bajo la canónica aunque esté registrada en otra sede)
+// Filtro de OLTs permitidas (ADMIN: las de su sede; NOC con sectores: las de las sedes de sus sectores; y en
+// ambos casos todas las hermanas de la misma OLT física, porque los datos viven bajo la canónica aunque esté
+// registrada en otra sede)
 const filtroOlts = async (req) => {
-  if (req.usuario.rol !== 'ADMIN') return null;
-  const olts = await prisma.olt.findMany({ where: { sedeId: req.usuario.sedeId }, select: { id: true } });
+  const visibles = await sedesVisibles(req);
+  if (req.usuario.rol !== 'ADMIN' && visibles === null) return null;
+  const sedeWhere = req.usuario.rol === 'ADMIN' ? { sedeId: req.usuario.sedeId } : { sedeId: { in: visibles } };
+  const olts = await prisma.olt.findMany({ where: sedeWhere, select: { id: true } });
   const grupos = await Promise.all(olts.map(o => OC.resolver(o.id)));
   return [...new Set([...olts.map(o => o.id), ...grupos.flatMap(g => g.ids)])];
 };

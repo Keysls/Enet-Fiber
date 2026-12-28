@@ -103,7 +103,8 @@ const notificarAlerta = async (alerta, olt) => {
         titulo:  `${TIPOS_TEXTO[alerta.tipo] || alerta.tipo} - ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`,
         detalle: alerta.mensaje,
         link:    '/monitoreo-olt',
-        sedeId:  null,
+        // Sede de la OLT: el NOC con sectores asignados solo ve las alertas de sus sedes (sin restricción ve todas)
+        sedeId:  olt.sedeId || null,
       },
     });
     await Promise.all([
@@ -131,7 +132,7 @@ const notificarResuelta = async (alerta, olt, motivo) => {
     const nombre = await nombreOlt(olt);
     const texto = `Resuelta: ${TIPOS_TEXTO[alerta.tipo] || alerta.tipo} en ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''} (${motivo})`;
     await prisma.notificacion.create({
-      data: { tipo: 'OLT_ALERTA', titulo: `Resuelta - ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`, detalle: texto, link: '/monitoreo-olt', sedeId: null },
+      data: { tipo: 'OLT_ALERTA', titulo: `Resuelta - ${nombre}${alerta.puerto ? ' ' + alerta.puerto : ''}`, detalle: texto, link: '/monitoreo-olt', sedeId: olt.sedeId || null },
     });
     await Promise.all([
       enviarTelegram(`${texto}\nHora: ${horaPeru()} (Perú)`),

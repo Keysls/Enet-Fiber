@@ -10,5 +10,6 @@ router.get('/',    requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC', 'SECRETARIA
 router.get('/:id', requireRol('SUPERADMIN', 'ADMIN'), ctrl.obtener);
 router.post('/',   requireRol('SUPERADMIN'),           ctrl.crear);
 router.put('/:id', requireRol('SUPERADMIN'),           ctrl.actualizar);
+router.patch('/:id/sector', requireRol('SUPERADMIN'),     ctrl.asignarSector);
 
 module.exports = router;

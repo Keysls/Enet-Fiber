@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, LogOut, Menu, PanelLeft, Bell, BellOff, MapPin, Wifi, Clock, Check, CheckCheck, Shield, Key, Siren } from 'lucide-react';
@@ -6,6 +6,7 @@ import { useAuthStore } from '../../store/auth.store';
 import { useNavidad, useModoNavidad } from '../../hooks/useNavidad';
 import { CampanaNavidad, CuentaRegresiva, AdornoLogoVista, Segura } from '../Navidad';
 import { sedesApi, notificacionesApi, authApi } from '../../services/api';
+import { agruparPorSector } from '../../utils/sectores';
 
 const TITULOS = {
   '/':                   'Monitor',
@@ -69,6 +70,8 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
     queryKey: ['sedes'],
     queryFn:  () => sedesApi.listar().then(r => r.data),
   });
+
+  const gruposSedes = useMemo(() => agruparPorSector(sedes, s => s.sector), [sedes]);
 
   const angosto   = useEsAngosto(600);   // true en móvil
   const titulo    = tituloDeRuta(loc.pathname);
@@ -164,7 +167,11 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
               fontFamily: 'inherit', maxWidth: 170,
             }}>
             <option value="">Todas las sedes</option>
-            {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+            {gruposSedes.map(g => (
+              <optgroup key={g.sector.id ?? 'none'} label={g.sector.nombre}>
+                {g.items.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+              </optgroup>
+            ))}
           </select>
         )}
 
@@ -200,7 +207,15 @@ export default function Topbar({ esMovil, colapsado, anchoSidebar, onMenuToggle,
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#0D1B2A' }}>Seleccionar sede</span>
                   </div>
                   <div style={{ padding: 6 }}>
-                    {[{ id: '', nombre: 'Todas las sedes' }, ...sedes].map(s => (
+                    {[{ id: '', nombre: 'Todas las sedes', _todas: true }, ...gruposSedes.flatMap(g => [
+                      { id: `hdr-${g.sector.id ?? 'none'}`, nombre: g.sector.nombre, _hdr: true },
+                      ...g.items,
+                    ])].map(s => s._hdr ? (
+                      <div key={s.id} style={{
+                        padding: '8px 10px 3px', fontSize: 10, fontWeight: 700,
+                        letterSpacing: '0.06em', textTransform: 'uppercase', color: '#5A7A9A',
+                      }}>{s.nombre}</div>
+                    ) : (
                       <button key={s.id}
                         onClick={() => { setSedeSeleccionada(s.id); setShowSedePanel(false); }}
                         style={{

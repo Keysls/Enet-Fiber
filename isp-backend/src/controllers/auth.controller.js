@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt    = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
 const prisma = require('../utils/prisma');
+const { sectoresDeUsuario } = require('../utils/sectores');
 
 // ── Validación de contraseña segura ────────────────────────────
 const validarPassword = (pass) => {
@@ -32,6 +33,9 @@ const detectarOS = (ua) => {
   if (ua.includes('Linux')) return 'Linux';
   return 'Desconocido';
 };
+
+// Sectores [{ id, nombre }] del usuario (solo el operador NOC los tiene; el resto: lista vacía)
+const sectoresDe = (usuario) => (usuario.rol === 'OPERADOR_NOC' ? sectoresDeUsuario(usuario.id) : []);
 
 // POST /api/auth/login
 const login = async (req, res, next) => {
@@ -155,7 +159,7 @@ const login = async (req, res, next) => {
     res.json({
       token,
       refreshToken,
-      usuario: usuarioSinPassword,
+      usuario: { ...usuarioSinPassword, sectores: await sectoresDe(usuario) },
     });
   } catch (err) {
     next(err);
@@ -196,7 +200,7 @@ const me = async (req, res, next) => {
     });
 
     const { password, ...usuarioSinPassword } = usuario;
-    res.json(usuarioSinPassword);
+    res.json({ ...usuarioSinPassword, sectores: await sectoresDe(usuario) });
   } catch (err) {
     next(err);
   }

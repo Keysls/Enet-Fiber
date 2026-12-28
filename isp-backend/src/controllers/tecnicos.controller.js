@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const prisma  = require('../utils/prisma');
 const { anotarMovimientos } = require('../utils/onuMovimientos');
 const { saldosPorSede } = require('../utils/inventarioSedes');
+const { sedesVisibles } = require('../utils/sectores');
 const {
   puedeAtender, apoyosDeSedes, tablaSedesExtra, sedeBaseDe, sedesExtraDe, sedesExtraDeVarios,
   visitantesDeSede, puedeVerTecnico,
@@ -23,6 +24,12 @@ const listar = async (req, res, next) => {
 
     // Sede cuyo panel se está viendo: la del admin/supervisor/secretaria, o la elegida por el superadmin
     const sedeVista = ['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) ? req.usuario.sedeId : (sedeId || null);
+    // NOC con sectores: solo técnicos de las sedes de sus sectores
+    const visibles = await sedesVisibles(req);
+    if (visibles) {
+      if (sedeVista && !visibles.includes(sedeVista)) return res.json([]);
+      if (!sedeVista) where.usuario = { sedeId: { in: visibles } };
+    }
     // Técnicos de OTRA sede que trabajan aquí (sede extra) o que aún tienen material de esta sede
     const visitantes = sedeVista ? await visitantesDeSede(sedeVista) : new Map();
     if (sedeVista) {
@@ -359,6 +366,12 @@ const obtenerUbicaciones = async (req, res, next) => {
     const where = { activo: true, ultimaLat: { not: null } };
 
     const sedeVista = ['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) ? req.usuario.sedeId : (sedeId || null);
+    // NOC con sectores: solo técnicos de las sedes de sus sectores
+    const visibles = await sedesVisibles(req);
+    if (visibles) {
+      if (sedeVista && !visibles.includes(sedeVista)) return res.json([]);
+      if (!sedeVista) where.usuario = { sedeId: { in: visibles } };
+    }
     // También los técnicos de otra sede que trabajan en esta (sede extra activa)
     let visitantes = new Map();
     if (sedeVista) {

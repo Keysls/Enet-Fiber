@@ -1,5 +1,6 @@
 const prisma = require('../utils/prisma');
 const { apoyosDeSedes, tablaNoExiste } = require('../utils/sedeApoyo');
+const { sedesVisibles } = require('../utils/sectores');
 
 // GET /api/sedes
 // SUPERADMIN → todas | ADMIN → solo la suya
@@ -7,9 +8,12 @@ const listar = async (req, res, next) => {
   try {
     // para_envio=true permite al ADMIN ver todas las sedes activas (elegir destino de envío)
     const paraEnvio = req.query.para_envio === 'true';
-    const where = (req.usuario.rol === 'ADMIN' && !paraEnvio) || req.usuario.rol === 'SUPERVISOR'
+    let where = (req.usuario.rol === 'ADMIN' && !paraEnvio) || req.usuario.rol === 'SUPERVISOR'
       ? { id: req.usuario.sedeId }
       : {};
+    // NOC con sectores asignados: solo las sedes de sus sectores
+    const visibles = await sedesVisibles(req);
+    if (visibles) where = { id: { in: visibles } };
 
     const sedes = await prisma.sede.findMany({
       where,
@@ -17,10 +21,13 @@ const listar = async (req, res, next) => {
         _count: {
           select: { usuarios: true, ordenes: true },
         },
+        sector: { select: { id: true, nombre: true, orden: true } },
       },
-      // Sede principal primero, luego alfabético
-      orderBy: [{ esPrincipal: 'desc' }, { nombre: 'asc' }],
+      orderBy: [{ nombre: 'asc' }],
     });
+    // Por sector (su orden; las sedes sin sector al final) y luego alfabético
+    const ordenSector = (s) => (s.sector ? s.sector.orden : Number.MAX_SAFE_INTEGER);
+    sedes.sort((a, b) => ordenSector(a) - ordenSector(b) || a.nombre.localeCompare(b.nombre, 'es'));
 
     // Sedes que apoya cada una con sus técnicos, como lista plana [{ id, nombre }]
     const apoyos = await apoyosDeSedes(sedes.map(s => s.id));
@@ -49,6 +56,30 @@ const obtener = async (req, res, next) => {
 
     if (!sede) return res.status(404).json({ error: 'Sede no encontrada' });
     res.json(sede);
+  } catch (err) { next(err); }
+};
+
+// PATCH /api/sedes/:id/sector — solo SUPERADMIN. Body { sectorId | null }
+const asignarSector = async (req, res, next) => {
+  try {
+    const { sectorId } = req.body || {};
+    if (sectorId !== null && typeof sectorId !== 'string') return res.status(400).json({ error: 'sectorId debe ser un id de sector o null' });
+    const sede = await prisma.sede.findUnique({ where: { id: req.params.id }, select: { id: true, nombre: true, sectorId: true } });
+    if (!sede) return res.status(404).json({ error: 'Sede no encontrada' });
+    if (sectorId && !(await prisma.sector.findUnique({ where: { id: sectorId }, select: { id: true } })))
+      return res.status(404).json({ error: 'Sector no encontrado' });
+
+    const actualizada = await prisma.sede.update({
+      where: { id: sede.id }, data: { sectorId: sectorId || null },
+      include: { sector: { select: { id: true, nombre: true, orden: true } } },
+    });
+    await prisma.logActividad.create({
+      data: {
+        usuarioId: req.usuario.id, accion: 'ASIGNAR_SECTOR_SEDE', tabla: 'sedes', registroId: sede.id,
+        detalles: { sede: sede.nombre, sectorAnterior: sede.sectorId, sectorNuevo: actualizada.sectorId }, ip: req.ip,
+      },
+    });
+    res.json({ id: actualizada.id, nombre: actualizada.nombre, sectorId: actualizada.sectorId, sector: actualizada.sector });
   } catch (err) { next(err); }
 };
 
@@ -173,4 +204,4 @@ const actualizar = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { listar, obtener, crear, actualizar };
+module.exports = { listar, obtener, crear, actualizar, asignarSector };

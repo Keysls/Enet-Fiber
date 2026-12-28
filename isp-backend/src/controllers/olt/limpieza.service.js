@@ -31,15 +31,17 @@ const ssh = (olt, comandos, timeoutMs) => runComandos({ ...olt, password: decryp
 const logError = (msg) => (e) => console.error(`[limpieza-onus] ${msg}:`, e.message);
 
 // OLTs canónicas activas con su grupo (ids de las hermanas por sede). oltId opcional (cualquier id del grupo).
-const cargarGrupos = async (oltId = null) => {
+// visibles: null = todas; arreglo de sedeIds = solo los grupos con alguna OLT registrada en esas sedes (sectores del NOC).
+const cargarGrupos = async (oltId = null, visibles = null) => {
   const olts = await prisma.olt.findMany({ where: { activo: true }, include: { modelo: true, sede: { select: { id: true, nombre: true } } } });
-  const grupos = [...(await OC.gruposActivos(olts)).values()].filter(g => g.canonica);
+  let grupos = [...(await OC.gruposActivos(olts)).values()].filter(g => g.canonica);
+  if (visibles) grupos = grupos.filter(g => g.sedes.some(s => visibles.includes(s.id)));
   return oltId ? grupos.filter(g => g.ids.includes(oltId)) : grupos;
 };
 
 // ── Vista previa ──────────────────────────────────────────────
-const vistaPrevia = async (oltId, { horasMin = X.HORAS_MIN_PREDETERMINADO, ahora = new Date() } = {}) => {
-  const grupos = await cargarGrupos(oltId || null);
+const vistaPrevia = async (oltId, { horasMin = X.HORAS_MIN_PREDETERMINADO, ahora = new Date(), visibles = null } = {}) => {
+  const grupos = await cargarGrupos(oltId || null, visibles);
   const out = [];
   for (const g of grupos) {
     const olt = g.canonica;
@@ -63,12 +65,12 @@ const vistaPrevia = async (oltId, { horasMin = X.HORAS_MIN_PREDETERMINADO, ahora
 
 // ── Ejecución ─────────────────────────────────────────────────
 // seleccion: [{ oltId, puerto, onuId }]. Devuelve { borradas, omitidas, errores, detalle }.
-const ejecutarLimpieza = async ({ seleccion, automatica = false, usuarioId = null, ip = null, horasMin = X.HORAS_MIN_PREDETERMINADO }) => {
+const ejecutarLimpieza = async ({ seleccion, automatica = false, usuarioId = null, ip = null, horasMin = X.HORAS_MIN_PREDETERMINADO, visibles = null }) => {
   if (!Array.isArray(seleccion) || !seleccion.length) throw errorCodigo('No hay ONUs seleccionadas', 'sin_seleccion', 400);
   if (enCurso) throw errorCodigo('Ya hay una limpieza en curso. Espera a que termine.', 'en_curso', 409);
   enCurso = true;
   try {
-    const grupos = await cargarGrupos();
+    const grupos = await cargarGrupos(null, visibles); // fuera de los sectores del usuario: 'OLT no encontrada'
     const porId = new Map();
     for (const g of grupos) for (const id of g.ids) porId.set(id, g);
     const porOlt = new Map(); // oltId canónica → { grupo, items }
@@ -219,8 +221,12 @@ const procesarOlt = async (grupo, items, ctx) => {
 };
 
 // ── Historial ─────────────────────────────────────────────────
-const historial = async ({ oltId = null, page = 1, limit = 50 }) => {
-  const where = oltId ? { oltId } : {};
+const historial = async ({ oltId = null, page = 1, limit = 50, visibles = null }) => {
+  let where = oltId ? { oltId } : {};
+  if (visibles) {
+    const ids = (await cargarGrupos(null, visibles)).flatMap(g => g.ids);
+    where = { oltId: oltId ? (ids.includes(oltId) ? oltId : { in: [] }) : { in: ids } };
+  }
   const [total, filas] = await Promise.all([
     prisma.onuLimpieza.count({ where }),
     prisma.onuLimpieza.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),

@@ -6,6 +6,7 @@ import MarkerClusterGroup from 'react-leaflet-cluster';
 import { Link } from 'react-router-dom';
 import { Building2 } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
+import { agruparPorSector } from '../utils/sectores';
 import { contratosApi, puntosRedApi, sedesApi, tecnicosApi } from '../services/api';
 
 // Mapa del NOC: solo lectura. Muestra clientes, técnicos y puntos de red (NAP/CTO)
@@ -159,6 +160,8 @@ export default function MapaPage() {
     staleTime: 5 * 60_000,
   });
 
+  const gruposSedes = useMemo(() => agruparPorSector(sedes, s => s.sector), [sedes]);
+
   const { data: dataClientes, isFetching: cargandoClientes } = useQuery({
     queryKey: ['noc-mapa-clientes', sedeId],
     queryFn:  () => contratosApi.mapa(params).then(r => r.data),
@@ -232,7 +235,11 @@ export default function MapaPage() {
               flex: esMovil ? 1 : '0 0 auto', minWidth: 0, maxWidth: '100%', cursor: 'pointer',
             }}>
             <option value="">Todas las sedes</option>
-            {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+            {gruposSedes.map(g => (
+              <optgroup key={g.sector.id ?? 'none'} label={g.sector.nombre}>
+                {g.items.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+              </optgroup>
+            ))}
           </select>
         </div>
 

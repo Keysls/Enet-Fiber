@@ -5,6 +5,7 @@ const prisma          = require('../../utils/prisma');
 const { decrypt }     = require('./encryption');
 const { runComandos } = require('./ssh.service');
 const OC              = require('./olt.compartidas');
+const { sedesVisibles, puedeVer } = require('../../utils/sectores');
 const G               = require('./onu-gestion.logica');
 const L               = require('./consola.logica');
 const { esC600Plus }  = require('./zte.commands');
@@ -18,7 +19,7 @@ const sesionesActivas = new Set(); // oltId canónica: una sesión SSH de consol
 const cargarOlt = async (req, res) => {
   const { rol, sedeId } = req.usuario;
   const olt = await prisma.olt.findUnique({ where: { id: req.params.id }, include: { modelo: true, sede: { select: { id: true, nombre: true } } } });
-  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId)) { res.status(404).json({ error: 'OLT no encontrada' }); return null; }
+  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId) || !puedeVer(await sedesVisibles(req), olt.sedeId)) { res.status(404).json({ error: 'OLT no encontrada' }); return null; }
   return OC.canonicaDe(olt);
 };
 
@@ -161,6 +162,13 @@ const buscarMac = async (req, res, next) => {
     if (!mac12) return res.status(400).json({ error: 'MAC no válida. Usa formatos como AA:BB:CC:DD:EE:FF, aabb.ccdd.eeff o aabbccddeeff.' });
     const vivo = req.query.vivo === '1' || req.query.vivo === 'true';
 
+    // NOC con sectores asignados: solo OLTs (físicas) con alguna sede de sus sectores
+    const visibles = await sedesVisibles(req);
+    const olts = await prisma.olt.findMany({ where: { activo: true }, include: { modelo: true, sede: { select: { id: true, nombre: true } } } });
+    let grupos = [...(await OC.gruposActivos(olts)).values()].filter(g => g.canonica);
+    if (visibles) grupos = grupos.filter(g => g.sedes.some(s => visibles.includes(s.id)));
+    const idsPermitidos = visibles ? new Set(grupos.flatMap(g => g.ids)) : null;
+
     const resultados = [], errores = [];
     const nombresOlt = new Map();
     const nombreDe = async (ids) => {
@@ -172,7 +180,8 @@ const buscarMac = async (req, res, next) => {
     const configs = await prisma.configOnu.findMany({ where: { mac: { not: null }, serialNumber: { not: null } }, select: { mac: true, serialNumber: true } });
     const seriales = [...new Set(configs.filter(c => L.normalizarMac(c.mac) === mac12).map(c => sinEspacios(c.serialNumber)).filter(Boolean))];
     if (seriales.length) {
-      const filas = await prisma.onuEstadoActual.findMany({ where: { OR: seriales.map(s => ({ serie: { equals: s, mode: 'insensitive' } })) } });
+      const filas = (await prisma.onuEstadoActual.findMany({ where: { OR: seriales.map(s => ({ serie: { equals: s, mode: 'insensitive' } })) } }))
+        .filter(f => !idsPermitidos || idsPermitidos.has(f.oltId));
       await nombreDe([...new Set(filas.map(f => f.oltId))]);
       for (const f of filas) {
         const [, slot, pon] = f.puerto.split('/');
@@ -182,8 +191,7 @@ const buscarMac = async (req, res, next) => {
 
     // 2) En vivo: tabla de MACs de cada OLT física (canónica)
     if (vivo) {
-      const olts = await prisma.olt.findMany({ where: { activo: true }, include: { modelo: true, sede: { select: { id: true, nombre: true } } } });
-      const canonicas = [...(await OC.gruposActivos(olts)).values()].map(g => g.canonica).filter(Boolean);
+      const canonicas = grupos.map(g => g.canonica);
       let idx = 0;
       const trabajador = async () => {
         while (idx < canonicas.length) {

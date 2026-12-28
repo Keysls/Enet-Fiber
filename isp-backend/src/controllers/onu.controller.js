@@ -5,6 +5,7 @@ const prisma              = require('../utils/prisma');
 const { decrypt }         = require('./olt/encryption');
 const { runComandos }     = require('./olt/ssh.service');
 const { ZteParsers }      = require('./olt/zte.parsers');
+const { sedesVisibles, puedeVer } = require('../utils/sectores');
 const { buildComandosAutorizacion, parsearPuerto } = require('./olt/zte.commands');
 
 // ─────────────────────────────────────────────────────────────
@@ -20,7 +21,7 @@ const pendientes = async (req, res, next) => {
       where:   { id: oltId },
       include: { modelo: true },
     });
-    if (!olt || !olt.activo)
+    if (!olt || !olt.activo || !puedeVer(await sedesVisibles(req), olt.sedeId))
       return res.status(404).json({ error: 'OLT no encontrada o inactiva' });
 
     const password   = decrypt(olt.passwordHash);
@@ -57,7 +58,7 @@ const nextId = async (req, res, next) => {
       where:   { id: oltId },
       include: { modelo: true },
     });
-    if (!olt || !olt.activo)
+    if (!olt || !olt.activo || !puedeVer(await sedesVisibles(req), olt.sedeId))
       return res.status(404).json({ error: 'OLT no encontrada o inactiva' });
 
     const password   = decrypt(olt.passwordHash);
@@ -117,7 +118,7 @@ const autorizar = async (req, res, next) => {
       where:   { id: oltId },
       include: { modelo: true },
     });
-    if (!olt || !olt.activo)
+    if (!olt || !olt.activo || !puedeVer(await sedesVisibles(req), olt.sedeId))
       return res.status(404).json({ error: 'OLT no encontrada o inactiva' });
 
     const password = decrypt(olt.passwordHash);
@@ -175,7 +176,7 @@ const tcontPerfiles = async (req, res, next) => {
       where:   { id: req.params.oltId },
       include: { modelo: true },
     });
-    if (!olt) return res.status(404).json({ error: 'OLT no encontrada' });
+    if (!olt || !puedeVer(await sedesVisibles(req), olt.sedeId)) return res.status(404).json({ error: 'OLT no encontrada' });
 
     const password   = decrypt(olt.passwordHash);
     const esC600Plus = ['C600','C610','C620'].includes(olt.modelo.nombre.toUpperCase());
@@ -210,7 +211,7 @@ const onuTypes = async (req, res, next) => {
       where:   { id: req.params.oltId },
       include: { modelo: true },
     });
-    if (!olt) return res.status(404).json({ error: 'OLT no encontrada' });
+    if (!olt || !puedeVer(await sedesVisibles(req), olt.sedeId)) return res.status(404).json({ error: 'OLT no encontrada' });
 
     const password   = decrypt(olt.passwordHash);
     const esC600Plus = ['C600','C610','C620'].includes(olt.modelo.nombre.toUpperCase());

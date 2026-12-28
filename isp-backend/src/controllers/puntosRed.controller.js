@@ -1,4 +1,5 @@
 const prisma = require('../utils/prisma');
+const { sedesVisibles, filtroSedePedida } = require('../utils/sectores');
 const { DOMParser } = require('@xmldom/xmldom');
 
 const TIPOS_VALIDOS  = ['NAP', 'CTO'];
@@ -16,6 +17,10 @@ const listar = async (req, res, next) => {
     } else if (sedeId) {
       where.sedeId = sedeId;
     }
+
+    // NOC con sectores asignados: solo puntos de las sedes de sus sectores
+    const visibles = await sedesVisibles(req);
+    if (visibles) Object.assign(where, filtroSedePedida(visibles, sedeId));
 
     if (tipo)   where.tipo   = tipo;
     if (estado) where.estado = estado;

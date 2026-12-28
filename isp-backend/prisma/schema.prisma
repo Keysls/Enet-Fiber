@@ -45,10 +45,38 @@ model Sede {
   usuarios           Usuario[]
   trabajosPE         TrabajoPlantaExterna[]
 
+  // Sector al que pertenece la sede (La Libertad, Nororiente, Alto Mayo, Huallaga)
+  sectorId           String?
+  sector             Sector?             @relation(fields: [sectorId], references: [id], onDelete: SetNull)
+
   // Siscadre
   siscadreConexiones SiscadreConexion[]
 
+  @@index([sectorId])
   @@map("sedes")
+}
+
+// La empresa se divide en sectores; cada sede pertenece a uno.
+// Un operador NOC puede tener uno o varios sectores y solo ve las sedes de esos sectores.
+model Sector {
+  id        String          @id @default(uuid())
+  nombre    String          @unique
+  orden     Int             @default(0)
+  createdAt DateTime        @default(now())
+  sedes     Sede[]
+  usuarios  UsuarioSector[]
+
+  @@map("sectores")
+}
+
+model UsuarioSector {
+  usuarioId String
+  sectorId  String
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  sector    Sector  @relation(fields: [sectorId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, sectorId])
+  @@map("usuario_sectores")
 }
 
 // Una sede apoya a otra con sus técnicos (ej. Nueva Cajamarca → Naranjillo).
@@ -101,6 +129,7 @@ model Usuario {
   tokensSesion TokenSesion[]
   LogActividad LogActividad[]
   sede         Sede?         @relation(fields: [sedeId], references: [id])
+  sectores     UsuarioSector[]
 
   @@map("usuarios")
 }

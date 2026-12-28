@@ -121,6 +121,7 @@ app.use('/api/auth',            require('./routes/auth.routes'));
 app.use('/api/auth/2fa',        require('./routes/totp.routes'));
 app.use('/api/usuarios',        require('./routes/usuarios.routes'));
 app.use('/api/sedes',           require('./routes/sedes.routes'));
+app.use('/api/sectores',        require('./routes/sectores.routes'));
 app.use('/api/tecnicos',        require('./routes/tecnicos.routes'));
 app.use('/api/ordenes',         require('./routes/ordenes.routes'));
 app.use('/api/instalaciones',   require('./routes/instalaciones.routes'));

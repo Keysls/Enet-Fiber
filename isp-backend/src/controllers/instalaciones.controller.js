@@ -1,4 +1,5 @@
 const prisma  = require('../utils/prisma');
+const { sedesVisibles, filtroSedePedida, denegarSede } = require('../utils/sectores');
 const multer  = require('multer');
 const path    = require('path');
 const fs      = require('fs');
@@ -555,6 +556,7 @@ const obtener = async (req, res, next) => {
       },
     });
     if (!inst) return res.status(404).json({ error: 'No encontrada' });
+    if (await denegarSede(req, res, inst.orden?.sedeId, 'No tienes acceso a esta instalación')) return; // NOC con sectores
     res.json(inst);
   } catch (err) { next(err); }
 };
@@ -573,7 +575,7 @@ const pendientesOlt = async (req, res, next) => {
           // ANTES de completar, así que la mayoría de los pendientes están en progreso.
           orden: {
             tipoOrden: { in: TIPOS_QUE_AUTORIZAN_OLT },
-            ...(sedeId && { sedeId }),
+            ...filtroSedePedida(await sedesVisibles(req), sedeId), // NOC con sectores: solo sus sedes
           },
         },
       },
@@ -613,6 +615,7 @@ const autorizarManual = async (req, res, next) => {
 
     if (!instalacion)
       return res.status(404).json({ error: 'Instalación no encontrada' });
+    if (await denegarSede(req, res, instalacion.orden?.sedeId, 'No tienes acceso a esta instalación')) return; // NOC con sectores
 
     // Si quien llama es TECNICO, solo puede autorizar su propia instalación
     if (req.usuario.rol === 'TECNICO' && instalacion.orden.tecnico?.usuarioId !== req.usuario.id) {

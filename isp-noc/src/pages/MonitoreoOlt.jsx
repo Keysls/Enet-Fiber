@@ -12,6 +12,7 @@ import ConsolaSsh from '../components/monitoreo/ConsolaSsh';
 import MacsOnu from '../components/monitoreo/MacsOnu';
 import BuscarMac from '../components/monitoreo/BuscarMac';
 import LimpiezaOnus from '../components/monitoreo/LimpiezaOnus';
+import { agruparPorSector } from '../utils/sectores';
 import { normalizarMac } from '../utils/mac';
 import ExportarOnus, { imprimirLista, descargarArchivo } from '../components/monitoreo/ExportarOnus';
 import { haceCuanto, duracion, TIPOS_ALERTA } from '../utils/monitoreo';
@@ -638,7 +639,11 @@ export default function MonitoreoOlt() {
     },
   });
 
-  const porSede = useMemo(() => {
+  // Sector → Sede → OLT (ordenado por orden del sector, nombre de sede y nombre de OLT)
+  const [sectorFiltro, setSectorFiltro] = useState(() => { try { return localStorage.getItem('mo-sector') || ''; } catch { return ''; } });
+  const elegirSector = (id) => { setSectorFiltro(id); try { localStorage.setItem('mo-sector', id); } catch { /* sin almacenamiento */ } };
+  const sinPrefijoSede = (n) => String(n ?? '').replace(/^sede\s+/i, '');
+  const porSectorTodos = useMemo(() => {
     // La misma OLT física registrada en varias sedes se muestra UNA vez (con las sedes entre paréntesis)
     const unicas = new Map();
     for (const o of olts) {
@@ -646,14 +651,22 @@ export default function MonitoreoOlt() {
       const previa = unicas.get(k);
       if (!previa || (o.id === k && previa.id !== k)) unicas.set(k, o);
     }
-    const m = new Map();
-    for (const o of unicas.values()) {
-      const k = o.sede?.nombre || 'Sin sede';
-      if (!m.has(k)) m.set(k, []);
-      m.get(k).push(o);
-    }
-    return [...m.entries()];
+    return agruparPorSector([...unicas.values()], o => o.sede?.sector).map(g => {
+      const m = new Map();
+      for (const o of g.items) {
+        const k = o.sede?.nombre || 'Sin sede';
+        if (!m.has(k)) m.set(k, []);
+        m.get(k).push(o);
+      }
+      const sedes = [...m.entries()]
+        .sort((x, y) => x[0].localeCompare(y[0], 'es'))
+        .map(([sede, lista]) => [sede, lista.sort((x, y) => String(x.nombre).localeCompare(String(y.nombre), 'es'))]);
+      return { sector: g.sector, sedes };
+    });
   }, [olts]);
+  const sectoresPresentes = porSectorTodos.map(g => g.sector);
+  const filtroValido = sectoresPresentes.some(sc => String(sc.id ?? 'none') === sectorFiltro);
+  const porSector = filtroValido ? porSectorTodos.filter(g => String(g.sector.id ?? 'none') === sectorFiltro) : porSectorTodos;
   const sedeNombre = (() => {
     const o = olts.find(x => x.id === oltId);
     const compartidas = o?.sedesCompartidas || [];
@@ -814,13 +827,25 @@ export default function MonitoreoOlt() {
           <div style={{ flex: '0 1 320px', minWidth: 200 }}>
             <Select aria-label="OLT" value={oltId} onChange={e => cambiarOlt(e.target.value)} disabled={cargandoOlts} style={{ padding: '6px 10px', fontSize: 12 }}>
               <option value="">Selecciona una OLT…</option>
-              {porSede.map(([sede, lista]) => (
-                <optgroup key={sede} label={sede}>
-                  {lista.map(o => <option key={o.id} value={o.id}>{o.nombre} ({o.modelo || '—'}){(o.sedesCompartidas?.length || 0) > 1 ? ` · ${o.sedesCompartidas.map(s => s.nombre).join(', ')}` : ''}</option>)}
+              {porSector.map(g => (
+                <optgroup key={g.sector.id ?? 'none'} label={String(g.sector.nombre).toUpperCase()}>
+                  {g.sedes.flatMap(([sede, lista]) => lista.map(o => (
+                    <option key={o.id} value={o.id}>
+                      {`${sinPrefijoSede(sede)} — ${o.nombre} (${o.modelo || '—'})`}{(o.sedesCompartidas?.length || 0) > 1 ? ` · ${o.sedesCompartidas.map(s => sinPrefijoSede(s.nombre)).join(', ')}` : ''}
+                    </option>
+                  )))}
                 </optgroup>
               ))}
             </Select>
           </div>
+          {sectoresPresentes.length > 1 && (
+            <div className="mo-fila" role="group" aria-label="Filtrar por sector" style={{ gap: 4 }}>
+              {[{ id: '', nombre: 'Todos' }, ...sectoresPresentes.map(sc => ({ id: String(sc.id ?? 'none'), nombre: sc.nombre }))].map(sc => (
+                <Btn key={sc.id || 'todos'} size="sm" variant={(filtroValido ? sectorFiltro : '') === sc.id ? 'primary' : 'ghost'}
+                  onClick={() => elegirSector(sc.id)} style={{ padding: '4px 10px', fontSize: 11 }}>{sc.nombre}</Btn>
+              ))}
+            </div>
+          )}
           {arbol && (
             <div className="mo-fila" style={{ gap: 5 }}>
               {ORDEN_GRUPOS.filter(g => g === 'working' || resumen[g] > 0).map(g => <ChipResumen key={g} grupo={g} n={resumen[g]} />)}

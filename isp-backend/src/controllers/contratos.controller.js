@@ -5,6 +5,7 @@ const multer = require('multer');
 const path   = require('path');
 const fs     = require('fs');
 const { sedesPoolTecnico } = require('../utils/sedeApoyo');
+const { sedesVisibles, filtroSedePedida, denegarSede } = require('../utils/sectores');
 
 // ── Helper: calcula el estado del contrato a partir de su historial ──
 
@@ -41,6 +42,9 @@ const listar = async (req, res, next) => {
     } else if (sedeId) {
       where.sedeId = sedeId;
     }
+    // NOC con sectores asignados: solo contratos de las sedes de sus sectores
+    const visiblesLista = await sedesVisibles(req);
+    if (visiblesLista) Object.assign(where, filtroSedePedida(visiblesLista, sedeId));
 
     // Búsqueda backend
     if (search && search.trim()) {
@@ -141,6 +145,8 @@ const obtener = async (req, res, next) => {
   try {
     const esSoloInternet = req.query.soloInternet === 'true';
     const sedeId = ['ADMIN','SECRETARIA','SUPERVISOR'].includes(req.usuario.rol) ? req.usuario.sedeId : (req.query.sedeId || (req.usuario.rol === 'GERENTE' ? undefined : req.usuario.sedeId));
+
+    if (await denegarSede(req, res, sedeId, 'No tienes acceso a este contrato')) return;
 
     const tipoServicioQuery = req.query.tipoServicio || undefined;
     const contrato = await prisma.contrato.findFirst({
@@ -263,6 +269,9 @@ const mapa = async (req, res, next) => {
     } else if (sedeId) {
       where.sedeId = sedeId;
     }
+    // NOC con sectores asignados: solo contratos de las sedes de sus sectores
+    const visiblesMapa = await sedesVisibles(req);
+    if (visiblesMapa) Object.assign(where, filtroSedePedida(visiblesMapa, sedeId));
 
     // Filtro por tipo de servicio (a nivel contrato: que tenga al menos una orden de ese tipo)
     if (servicio === 'internet') {
@@ -335,6 +344,7 @@ const guardarWan = async (req, res, next) => {
     if (!sedeId) {
       return res.status(400).json({ error: 'Debe indicar la sede del contrato (sedeId)' });
     }
+    if (await denegarSede(req, res, sedeId, 'No tienes acceso a este contrato')) return;
 
     let dataActualizar;
     if (usaPppoe) {
@@ -541,6 +551,9 @@ async function contratoDelUsuario(req, res) {
   } else {
     sedes = [req.query.sedeId || req.usuario.sedeId];
   }
+  // NOC con sectores asignados: solo contratos de las sedes de sus sectores
+  const visibles = await sedesVisibles(req);
+  if (visibles && sedes.some(s => !visibles.includes(s))) { res.status(403).json({ error: 'No tienes acceso a este contrato' }); return null; }
 
   const tipoServicioQuery = req.query.tipoServicio || undefined;
   for (const sedeId of sedes) {

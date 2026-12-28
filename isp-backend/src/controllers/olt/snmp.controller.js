@@ -5,13 +5,14 @@ const prisma  = require('../../utils/prisma');
 const service = require('./snmp.service');
 const { familiaDeModelo } = require('./snmp.perfiles');
 const OC = require('./olt.compartidas');
+const { sedesVisibles, puedeVer, filtroSede } = require('../../utils/sectores');
 
 // Carga la OLT respetando la sede del ADMIN (igual que ctrl.listar). Devuelve la OLT CANÓNICA de su grupo físico:
 // la misma OLT registrada en varias sedes comparte caché, lectura y datos guardados.
 const cargarOlt = async (req, res) => {
   const { rol, sedeId } = req.usuario;
   const olt = await prisma.olt.findUnique({ where: { id: req.params.id }, include: { modelo: true } });
-  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId)) {
+  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId) || !puedeVer(await sedesVisibles(req), olt.sedeId)) {
     res.status(404).json({ error: 'OLT no encontrada' });
     return null;
   }
@@ -28,8 +29,10 @@ const listarOlts = async (req, res, next) => {
   try {
     const { rol, sedeId } = req.usuario;
     const olts = await prisma.olt.findMany({
-      where:   { activo: true, ...(rol === 'ADMIN' ? { sedeId } : {}) },
-      include: { modelo: true, sede: { select: { id: true, nombre: true } } },
+      // NOC con sectores asignados: solo las OLT de las sedes de sus sectores
+      where:   { activo: true, ...(rol === 'ADMIN' ? { sedeId } : {}), ...filtroSede(await sedesVisibles(req)) },
+      // sede.sector deja al front agrupar por sector
+      include: { modelo: true, sede: { select: { id: true, nombre: true, sector: { select: { id: true, nombre: true, orden: true } } } } },
       orderBy: { nombre: 'asc' },
     });
     // Cada sede ve su registro; canonicaId y sedesCompartidas dejan al front agrupar la OLT física

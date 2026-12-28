@@ -7,6 +7,7 @@ const { decrypt }       = require('./encryption');
 const { runComandos }   = require('./ssh.service');
 const snmp              = require('./snmp.service');
 const OC                = require('./olt.compartidas');
+const { sedesVisibles, puedeVer } = require('../../utils/sectores');
 const { sanearNombreOnu, buildComandosRenombrar } = require('./zte.commands');
 const G                 = require('./onu-gestion.logica');
 
@@ -20,7 +21,7 @@ const renombrando    = new Set(); // oltId canónica (un SSH de edición a la ve
 const cargarOlt = async (req, res) => {
   const { rol, sedeId } = req.usuario;
   const olt = await prisma.olt.findUnique({ where: { id: req.params.id }, include: { modelo: true, sede: { select: { id: true, nombre: true } } } });
-  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId)) { res.status(404).json({ error: 'OLT no encontrada' }); return null; }
+  if (!olt || (rol === 'ADMIN' && olt.sedeId !== sedeId) || !puedeVer(await sedesVisibles(req), olt.sedeId)) { res.status(404).json({ error: 'OLT no encontrada' }); return null; }
   return OC.canonicaDe(olt);
 };
 

@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { UserPlus, Pencil, Lock, History, Mail, Phone, MapPin, LogOut, RotateCcw, MessageCircle, Power, PowerOff, Search, X, Shield } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { usuariosApi, ordenesApi, sedesApi, authApi } from '../services/api';
+import { usuariosApi, ordenesApi, sedesApi, sectoresApi, authApi } from '../services/api';
 import { Card, Btn, Modal, Input, Select, Spinner, Empty } from '../components/ui';
 import { fmtFechaHora } from '../utils/helpers';
 import { useTiposOrden } from '../hooks/useTiposOrden';
@@ -61,9 +61,31 @@ function Avatar({ nombre, apellido, rol, size = 36 }) {
   );
 }
 
+// ── Checkboxes de sectores (solo SUPERADMIN, solo OPERADOR_NOC) ─
+function SectoresCheck({ value, onChange }) {
+  const { data: sectores = [] } = useQuery({ queryKey: ['sectores'], queryFn: () => sectoresApi.listar().then(r => r.data) });
+  const toggle = (id) => onChange(value.includes(id) ? value.filter(x => x !== id) : [...value, id]);
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <SectionLabel>Sectores</SectionLabel>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px' }}>
+        {sectores.map(sc => (
+          <label key={sc.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--txt)', cursor: 'pointer' }}>
+            <input type="checkbox" checked={value.includes(sc.id)} onChange={() => toggle(sc.id)} />
+            {sc.nombre}
+          </label>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--txt-3)', marginTop: 6 }}>Sin sectores marcados = ve todas las sedes</div>
+    </div>
+  );
+}
+
 // ── Modal Crear ───────────────────────────────────────────────
 function ModalCrear({ open, onClose }) {
   const qc = useQueryClient();
+  const esSuper = useAuthStore(s => s.usuario?.rol === 'SUPERADMIN');
+  const [sectorIds, setSectorIds] = useState([]);
   const [form, setForm] = useState({ nombre: '', apellido: '', email: '', password: '', telefono: '', rol: 'OPERADOR_NOC', sedeId: '' });
   const [errors, setErrors] = useState({});
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
@@ -72,8 +94,8 @@ function ModalCrear({ open, onClose }) {
   const sedesActivas = (sedes || []).filter(s => s.activo);
 
   const mut = useMutation({
-    mutationFn: () => usuariosApi.crear({ nombre: form.nombre, apellido: form.apellido, email: form.email, password: form.password, telefono: form.telefono, rol: form.rol, ...(form.rol === 'ADMIN' && { sedeId: form.sedeId }) }),
-    onSuccess: () => { toast.success('Usuario creado'); qc.invalidateQueries(['noc-usuarios']); onClose(); setForm({ nombre: '', apellido: '', email: '', password: '', telefono: '', rol: 'OPERADOR_NOC', sedeId: '' }); },
+    mutationFn: () => usuariosApi.crear({ nombre: form.nombre, apellido: form.apellido, email: form.email, password: form.password, telefono: form.telefono, rol: form.rol, ...(form.rol === 'ADMIN' && { sedeId: form.sedeId }), ...(form.rol === 'OPERADOR_NOC' && esSuper && { sectorIds }) }),
+    onSuccess: () => { toast.success('Usuario creado'); qc.invalidateQueries(['noc-usuarios']); onClose(); setForm({ nombre: '', apellido: '', email: '', password: '', telefono: '', rol: 'OPERADOR_NOC', sedeId: '' }); setSectorIds([]); },
     onError: e => toast.error(e.response?.data?.error || 'Error al crear usuario'),
   });
 
@@ -116,6 +138,7 @@ function ModalCrear({ open, onClose }) {
             </Select>
           </div>
         </div>
+        {form.rol === 'OPERADOR_NOC' && esSuper && <SectoresCheck value={sectorIds} onChange={setSectorIds} />}
         {form.rol === 'ADMIN' && (
           <div style={{ marginBottom: 18 }}>
             <SectionLabel>Sede asignada</SectionLabel>
@@ -143,14 +166,19 @@ function ModalEditar({ open, onClose, usuario }) {
   const usuarioActual = useAuthStore(s => s.usuario);
   const updateUsuario = useAuthStore(s => s.updateUsuario);
   const [form, setForm] = useState({ nombre: '', apellido: '', telefono: '' });
+  const [sectorIds, setSectorIds] = useState([]);
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
+  const puedeSectores = usuarioActual?.rol === 'SUPERADMIN' && usuario?.rol === 'OPERADOR_NOC';
 
   React.useEffect(() => {
-    if (usuario) setForm({ nombre: usuario.nombre || '', apellido: usuario.apellido || '', telefono: usuario.telefono || '' });
+    if (usuario) {
+      setForm({ nombre: usuario.nombre || '', apellido: usuario.apellido || '', telefono: usuario.telefono || '' });
+      setSectorIds((usuario.sectores || []).map(s => s.id));
+    }
   }, [usuario]);
 
   const mut = useMutation({
-    mutationFn: () => usuariosApi.actualizar(usuario.id, form),
+    mutationFn: () => usuariosApi.actualizar(usuario.id, puedeSectores ? { ...form, sectorIds } : form),
     onSuccess: () => { toast.success('Actualizado'); qc.invalidateQueries(['noc-usuarios']); if (usuario.id === usuarioActual?.id) updateUsuario(form); onClose(); },
     onError: e => toast.error(e.response?.data?.error || 'Error'),
   });
@@ -173,6 +201,7 @@ function ModalEditar({ open, onClose, usuario }) {
       <div style={{ marginBottom: 18 }}>
         <Input label="Teléfono (WhatsApp)" value={form.telefono} onChange={e => set('telefono', e.target.value)} placeholder="9XXXXXXXX" />
       </div>
+      {puedeSectores && <SectoresCheck value={sectorIds} onChange={setSectorIds} />}
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', paddingTop: 14, borderTop: '1px solid var(--border)' }}>
         <Btn variant="ghost" onClick={onClose}>Cancelar</Btn>
         <Btn variant="primary" onClick={() => mut.mutate()} loading={mut.isPending}>Guardar cambios</Btn>
@@ -466,6 +495,11 @@ export default function UsuariosPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
                   <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--txt)' }}>{u.nombre} {u.apellido}</span>
                   <RolBadge rol={u.rol} />
+                  <span title="Sectores" style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: 'var(--bg-3)', color: 'var(--txt-2, var(--txt-3))', border: '1px solid var(--border)', whiteSpace: 'nowrap' }}>
+                    {u.rol === 'OPERADOR_NOC'
+                      ? ((u.sectores || []).length ? u.sectores.map(sc => sc.nombre).join(', ') : 'Todos')
+                      : '—'}
+                  </span>
                   {!u.activo && (
                     <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: 'var(--bg-3)', color: 'var(--txt-3)', border: '1px solid var(--border)' }}>
                       Inactivo
