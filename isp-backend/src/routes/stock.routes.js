@@ -26,6 +26,8 @@ router.post('/recomposicion', requireRol('SUPERADMIN', 'ADMIN'), ctrl.recomponer
 router.post('/enviar-sede', requireRol('SUPERADMIN', 'OPERADOR_NOC', 'ADMIN'), ctrl.enviarProductosSede);
 router.get('/envios/pendientes', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC', 'GERENTE'), ctrl.listarEnviosPendientes);
 router.get('/envios/origen', requireRol('SUPERADMIN', 'OPERADOR_NOC', 'ADMIN', 'SECRETARIA', 'GERENTE'), ctrl.listarEnviosOrigen);
+router.get('/envios/config-recepcion', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC', 'GERENTE'), ctrl.verConfigRecepcion);
+router.put('/envios/config-recepcion', requireRol('SUPERADMIN'), ctrl.guardarConfigRecepcion);
 router.post('/envios/:id/confirmar', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'), ctrl.confirmarEnvio);
 router.post('/envios/:id/cancelar', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC'), ctrl.cancelarEnvio);
 router.get('/stats', requireRol('SUPERADMIN', 'ADMIN', 'OPERADOR_NOC', 'GERENTE'), ctrl.statsControlador);

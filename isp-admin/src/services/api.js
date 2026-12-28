@@ -219,7 +219,8 @@ export const stockApi = {
   asignarCompleto:        (data)           => api.post('/stock/asignar-completo', data),
   listarEnviosPendientes: ({ sedeId })     => api.get('/stock/envios/pendientes', { params: { sedeId } }),
   listarEnviosOrigen:     ({ sedeId })     => api.get('/stock/envios/origen', { params: { sedeId } }),
-  confirmarEnvio:         (id)             => api.post(`/stock/envios/${id}/confirmar`),
+  confirmarEnvio:         (id, data)       => api.post(`/stock/envios/${id}/confirmar`, data),
+  configRecepcionEnvios:  ()               => api.get('/stock/envios/config-recepcion'),
   cancelarEnvio:          (id, { motivo }) => api.post(`/stock/envios/${id}/cancelar`, { motivo }),
   enviarSede:             (data)           => api.post('/stock/enviar-sede', data),
   // ── Devoluciones ─────────────────────────────────────────

@@ -10,6 +10,7 @@ const { notificacionRequerimiento, enviarCorreoConSede, baseTemplate } = require
 const { decrypt } = require('./olt/encryption');
 const { verificarYAlertarStockBajo, notificarIngreso } = require('../utils/stockAlertas');
 const { notificarEnvioPendiente, verificarAlertaStock } = require('../services/notificaciones.service');
+const envioRecepcion = require('../utils/envioRecepcion');
 
 const toInt = (value, fallback = 0) => {
   const n = Number(value);
@@ -643,6 +644,35 @@ const enviarProductosSede = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Interruptor temporal (config_sistema) para marcar productos ya registrados al recibir envíos
+const leerConfigRecepcion = async () => {
+  try {
+    const fila = await prisma.configSistema.findUnique({ where: { clave: envioRecepcion.CLAVE_CONFIG } });
+    return { activo: fila?.valor?.activo === true };
+  } catch { return { activo: false }; }
+};
+
+const verConfigRecepcion = async (req, res, next) => {
+  try { res.json(await leerConfigRecepcion()); } catch (err) { next(err); }
+};
+
+const guardarConfigRecepcion = async (req, res, next) => {
+  try {
+    const v = envioRecepcion.validarConfig(req.body);
+    if (!v.ok) return res.status(400).json({ error: v.error });
+    const quien = req.usuario.email || String(req.usuario.id);
+    await prisma.configSistema.upsert({
+      where:  { clave: envioRecepcion.CLAVE_CONFIG },
+      create: { clave: envioRecepcion.CLAVE_CONFIG, valor: v.valor, actualizadoPor: quien },
+      update: { valor: v.valor, actualizadoPor: quien },
+    });
+    await prisma.logActividad.create({
+      data: { usuarioId: req.usuario.id || null, accion: 'CONFIG_ENVIOS_RECEPCION', tabla: 'config_sistema', detalles: v.valor, ip: req.ip },
+    }).catch(() => {});
+    res.json(v.valor);
+  } catch (err) { next(err); }
+};
+
 const confirmarEnvio = async (req, res, next) => {
   try {
     const envioId = Number(req.params.id);
@@ -663,13 +693,51 @@ const confirmarEnvio = async (req, res, next) => {
 
     if (envio.estado !== 'PENDIENTE') return res.status(400).json({ error: 'El envío ya fue procesado' });
 
+    // Temporal: productos que la sede destino ya había registrado con entrada manual
+    const pideYaRegistrado = Array.isArray(req.body?.yaRegistrado) && req.body.yaRegistrado.length > 0;
+    let marcas = new Map();
+    const comentarioYa = String(req.body?.comentario || '').trim();
+    if (pideYaRegistrado) {
+      const activo = (await leerConfigRecepcion()).activo;
+      if (!envioRecepcion.puedeMarcarYaRegistrado({ rol, usuarioSedeId, envioSedeId: envio.sedeId, activo })) {
+        return res.status(403).json({ error: 'No tienes permiso para marcar productos ya registrados' });
+      }
+      const v = envioRecepcion.validarYaRegistrado(req.body.yaRegistrado, envio.detalles, comentarioYa);
+      if (!v.ok) return res.status(400).json({ error: v.error });
+      marcas = v.marcas;
+    }
+    let ajustesTotal = [];
+
     await prisma.$transaction(async (tx) => {
+      if (marcas.size > 0) {
+        const productos = await tx.producto.findMany({
+          where: { id: { in: uniqueNumericIds(envio.detalles.map(d => d.productoId)) } },
+          select: { id: true, nombre: true, stockTotal: true },
+        });
+        const totales = new Map(productos.map(p => [p.id, Number(p.stockTotal)]));
+        const nombres = new Map(productos.map(p => [p.id, p.nombre]));
+        ajustesTotal = envioRecepcion.calcularMontos(envio.detalles, marcas, totales)
+          .map(m => ({ ...m, nombre: nombres.get(m.productoId) || null }));
+        for (const m of ajustesTotal) {
+          if (m.sumarSede > 0) {
+            await tx.stockSede.upsert({
+              where: { sedeId_productoId: { sedeId: envio.sedeId, productoId: m.productoId } },
+              create: { sedeId: envio.sedeId, productoId: m.productoId, cantidad: m.sumarSede },
+              update: { cantidad: { increment: m.sumarSede } },
+            });
+          }
+          if (m.descontarTotal > 0) {
+            await tx.producto.update({ where: { id: m.productoId }, data: { stockTotal: { decrement: m.descontarTotal } } });
+          }
+        }
+      } else {
       for (const detalle of envio.detalles) {
         await tx.stockSede.upsert({
           where: { sedeId_productoId: { sedeId: envio.sedeId, productoId: detalle.productoId } },
           create: { sedeId: envio.sedeId, productoId: detalle.productoId, cantidad: detalle.cantidad },
           update: { cantidad: { increment: detalle.cantidad } },
         });
+      }
       }
 
       const onusRecibidas = await tx.onu.findMany({
@@ -694,11 +762,29 @@ const confirmarEnvio = async (req, res, next) => {
 
     res.json({ ok: true, message: 'Envío confirmado correctamente' });
 
+    if (marcas.size > 0) {
+      await prisma.logActividad.create({
+        data: {
+          usuarioId: req.usuario?.id || null,
+          accion:    'ENVIO_RECIBIDO_YA_REGISTRADO',
+          tabla:     'envios',
+          detalles:  {
+            envioId, guia: envio.guia, sedeOrigenId: envio.sedeOrigenId, sedeDestinoId: envio.sedeId,
+            productos: ajustesTotal.map(m => ({ productoId: m.productoId, nombre: m.nombre, enviado: m.enviado, yaRegistrado: m.yaRegistrado })),
+            ajustesStockTotal: ajustesTotal.filter(m => m.yaRegistrado > 0)
+              .map(m => ({ productoId: m.productoId, descontado: m.descontarTotal, ajustadoPorLimite: m.ajustado })),
+            comentario: comentarioYa,
+          },
+          ip: req.ip,
+        },
+      }).catch(() => {});
+    }
+
     // Correo: notificar ingreso si la sede destino es la sede principal
     notificarIngreso(envio.sedeId, envio.detalles.map(d => ({
       productoId: d.productoId,
-      cantidad:   Number(d.cantidad),
-    })), {
+      cantidad:   Number(d.cantidad) - (marcas.get(d.id) || 0),
+    })).filter(i => i.cantidad > 0), {
       usuarioId:  req.usuario?.id,
       comentario: `Recepción de envío guía: ${envio.guia || envio.id}`,
     }).catch(() => {});
@@ -794,6 +880,7 @@ const listarEnviosPendientes = async (req, res, next) => {
       fechaEnvio: e.fechaEnvio,
       sedeOrigen: e.sedeOrigen?.nombre,
       detalles: e.detalles.map(d => ({
+        id: d.id,
         producto: d.producto.nombre,
         cantidad: d.cantidad,
       })),
@@ -2447,6 +2534,8 @@ module.exports = {
   asignarCompleto,
   enviarProductosSede,
   listarEnviosPendientes,
+  verConfigRecepcion,
+  guardarConfigRecepcion,
   listarEnviosOrigen,
   confirmarEnvio,
   cancelarEnvio,

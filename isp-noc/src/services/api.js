@@ -144,6 +144,13 @@ export const sedesApi = {
   actualizar: (id, d) => api.put(`/sedes/${id}`, d),
 };
 
+// Sectores — SUPERADMIN edita; todos los roles con acceso pueden listar
+export const sectoresApi = {
+  listar:           ()         => api.get('/sectores'),
+  actualizar:       (id, d)    => api.patch(`/sectores/${id}`, d),
+  asignarSedeSector:(sedeId, sectorId) => api.patch(`/sedes/${sedeId}/sector`, { sectorId }),
+};
+
 // OLTs — SUPERADMIN gestiona, ADMIN ve las de su sede
 export const oltApi = {
   fabricantes:   ()         => api.get('/olt/fabricantes'),
@@ -253,7 +260,9 @@ export const stockApi = {
   enviarSede:             (data)   => api.post('/stock/enviar-sede', data),
   listarEnviosOrigen:     (params) => api.get('/stock/envios/origen', { params }),
   listarEnviosPendientes: (params) => api.get('/stock/envios/pendientes', { params }),
-  confirmarEnvio:         (id)     => api.post(`/stock/envios/${id}/confirmar`),
+  confirmarEnvio:         (id, data) => api.post(`/stock/envios/${id}/confirmar`, data),
+  configRecepcionEnvios:  ()       => api.get('/stock/envios/config-recepcion'),
+  guardarConfigRecepcionEnvios: (activo) => api.put('/stock/envios/config-recepcion', { activo }),
   cancelarEnvio:          (id, data) => api.post(`/stock/envios/${id}/cancelar`, data),
 };
  

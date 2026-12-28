@@ -9,7 +9,9 @@ import autoTable from 'jspdf-autotable';
 import { activosApi, productosApi, stockApi, onusInventarioApi } from '../../services/api';
 import { Btn, Badge, Input, Modal, Select, Table, Tr, Td } from '../../components/ui';
 import { useSedeSeleccionada } from './hooks';
+import { useAuthStore } from '../../store/auth.store';
 import { hoyLocal } from '../../utils/helpers';
+import OpcionesSedes from '../../components/OpcionesSedes';
 
 const CSS = `
   .inv-table-wrap   { display: block; }
@@ -96,7 +98,7 @@ function SedeSelect({ sedes, sedeId, setSedeId }) {
   return (
     <select value={sedeId} onChange={e => setSedeId(e.target.value)} style={{ ...inputStyle }}>
       <option value="">Seleccionar sede...</option>
-      {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre} - {s.ciudad}</option>)}
+      <OpcionesSedes sedes={sedes} etiqueta={s => `${s.nombre} - ${s.ciudad}`} />
     </select>
   );
 }
@@ -778,6 +780,14 @@ export default function AlmacenInventario() {
   const [modal,     setModal]     = useState(null);
   const [envioSeleccionado,  setEnvioSeleccionado]  = useState(null);
   const [motivoCancelacion,  setMotivoCancelacion]  = useState('');
+  const esSuperadmin = useAuthStore(s => s.usuario?.rol) === 'SUPERADMIN';
+  const configRecepcionQ = useQuery({ queryKey: ['config-recepcion-envios'], queryFn: () => stockApi.configRecepcionEnvios().then(r => r.data) });
+  const guardarConfigRecepcionM = useMutation({
+    mutationFn: (activo) => stockApi.guardarConfigRecepcionEnvios(activo),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['config-recepcion-envios'] }),
+    onError: e => toast.error(e.response?.data?.error || 'No se pudo guardar'),
+  });
+  const puedeYaRegistrado = esSuperadmin;
   const [page,      setPage]      = useState(1);
   const [exportForm, setExportForm] = useState({ sede_id: '', categoria: 'todas', formato: 'excel' });
 
@@ -868,8 +878,27 @@ const envioM = useMutation({
     onError: e => toast.error(e.response?.data?.error || 'No se pudo registrar el envío'),
   });
 
+  // Temporal: marcar productos que ya se registraron con entrada manual
+  const [yaMarcas, setYaMarcas] = useState({});
+  const [comentarioYa, setComentarioYa] = useState('');
+  const abrirConfirmar = (env) => { setYaMarcas({}); setComentarioYa(''); setEnvioSeleccionado(env); setModal('confirmar-envio'); };
+  const confirmarConMarcas = () => {
+    const ids = Object.keys(yaMarcas);
+    if (ids.length === 0) return confirmarEnvioM.mutate({ id: envioSeleccionado.id });
+    for (const id of ids) {
+      const det = envioSeleccionado.detalles.find(d => String(d.id) === id);
+      const c = Number(yaMarcas[id].cantidad);
+      if (!det || !Number.isInteger(c) || c < 1 || c > det.cantidad) return toast.error(`Cantidad no válida para ${det?.producto || 'el producto'}`);
+    }
+    if (comentarioYa.trim().length < 5) return toast.error('Escribe un comentario (mínimo 5 letras)');
+    confirmarEnvioM.mutate({ id: envioSeleccionado.id, data: {
+      yaRegistrado: ids.map(id => ({ detalleId: Number(id), cantidad: Number(yaMarcas[id].cantidad) })),
+      comentario: comentarioYa.trim(),
+    } });
+  };
+
   const confirmarEnvioM = useMutation({
-    mutationFn: (id) => stockApi.confirmarEnvio(id),
+    mutationFn: ({ id, data }) => stockApi.confirmarEnvio(id, data),
     onSuccess: () => {
       toast.success('Envío confirmado — stock sumado');
       setEnvioSeleccionado(null);
@@ -993,6 +1022,14 @@ const handleExportar = async () => {
         </div>
       </div>
 
+      {esSuperadmin && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--txt-3)', marginBottom: 12, cursor: 'pointer' }}>
+          <input type="checkbox" checked={configRecepcionQ.data?.activo === true} disabled={guardarConfigRecepcionM.isPending}
+            onChange={e => guardarConfigRecepcionM.mutate(e.target.checked)} />
+          Permitir a admins marcar productos ya registrados al recibir envíos (temporal)
+        </label>
+      )}
+
       {/* ── Envíos pendientes de recepción ── */}
       {(enviosPendientesQ.data || []).length > 0 && (
         <div style={{ marginBottom: 16 }}>
@@ -1019,7 +1056,7 @@ const handleExportar = async () => {
                 <Btn variant="ghost" onClick={() => { setEnvioSeleccionado(env); setMotivoCancelacion(''); setModal('cancelar-envio'); }}>
                   Cancelar
                 </Btn>
-                <Btn onClick={() => { setEnvioSeleccionado(env); setModal('confirmar-envio'); }}>
+                <Btn onClick={() => abrirConfirmar(env)}>
                   Confirmar recepción
                 </Btn>
               </div>
@@ -1201,7 +1238,7 @@ const handleExportar = async () => {
           )}
           <Select label="Sede destino" value={activoForm.sede_destino_id} onChange={e => setActivoForm({ ...activoForm, sede_destino_id: e.target.value })}>
             <option value="">Seleccionar...</option>
-            {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre} - {s.ciudad}</option>)}
+            <OpcionesSedes sedes={sedes} etiqueta={s => `${s.nombre} - ${s.ciudad}`} />
           </Select>
           <Select label="Área" value={activoForm.area} onChange={e => setActivoForm({ ...activoForm, area: e.target.value })}>
             <option value="NOC">NOC</option>
@@ -1308,10 +1345,34 @@ const handleExportar = async () => {
             <div style={{ fontSize: 13, color: 'var(--txt-2)' }}>
               Al confirmar, el stock se sumará a esta sede.
             </div>
+            {puedeYaRegistrado && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', border: '1px solid #D97706', borderRadius: 8, background: 'rgba(217,119,6,0.08)' }}>
+                <div style={{ fontSize: 12, color: 'var(--txt-2)' }}>
+                  Temporal: si ya registraste la mercadería con entrada manual, márcala. Lo marcado no se vuelve a sumar a tu sede y se descuenta del total de la empresa (la entrada manual ya lo sumó).
+                </div>
+                {envioSeleccionado?.detalles?.map(d => {
+                  const m = yaMarcas[d.id];
+                  return (
+                    <div key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, flexWrap: 'wrap' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                        <input type="checkbox" checked={!!m} onChange={e => setYaMarcas(p => { const n = { ...p }; if (e.target.checked) n[d.id] = { cantidad: String(d.cantidad) }; else delete n[d.id]; return n; })} />
+                        <span>{d.producto} ({d.cantidad}) — Ya lo registré con entrada manual</span>
+                      </label>
+                      {m && (
+                        <input type="number" min={1} max={d.cantidad} value={m.cantidad} onChange={e => setYaMarcas(p => ({ ...p, [d.id]: { cantidad: e.target.value } }))} style={{ width: 70 }} title="Cantidad ya registrada" />
+                      )}
+                    </div>
+                  );
+                })}
+                {Object.keys(yaMarcas).length > 0 && (
+                  <textarea value={comentarioYa} onChange={e => setComentarioYa(e.target.value)} rows={2} placeholder="Comentario obligatorio (ej: llegó tarde y se registró la entrada el 20/12)" style={{ width: '100%', fontSize: 12 }} />
+                )}
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <Btn variant="ghost" onClick={() => { setModal(null); setEnvioSeleccionado(null); }}>Cancelar</Btn>
               <Btn
-                onClick={() => confirmarEnvioM.mutate(envioSeleccionado.id)}
+                onClick={confirmarConMarcas}
                 disabled={confirmarEnvioM.isPending}
                 loading={confirmarEnvioM.isPending}
               >
